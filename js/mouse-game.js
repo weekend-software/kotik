@@ -152,6 +152,8 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
     let spots = [];            // точки срабатывания с джиттером (на каждый забег)
     let lastKind = null;       // предыдущий вид препятствия (не повторять подряд)
     let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
+    let camTriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
+                               // null — камера ещё не поехала вперёд
 
     let caughtKind = null;     // чем поймали: 'cat' | 'fall' | 'web'
     let caughtT = 0;
@@ -453,6 +455,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         }
         // мышка прошла точку приземления — кошка осталась отдыхать, препятствие позади
         if (mouse.position.z > o.target.z + CAT_RESOLVE_AHEAD) {
+            notePassed();
             clearObstacle(); // кошка остаётся на поле (catOnField) до конца забега
         }
     }
@@ -542,6 +545,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         // мышка прошла зону: вещь остаётся лежать до конца попытки — переносим
         // её из obstacleRoot в propsRoot, чтобы очистка препятствия её не тронула
         if (mouse.position.z > o.cz + FALL_LEN / 2 + 0.25) {
+            notePassed();
             for (const p of o.props) {
                 obstacleRoot.remove(p);
                 propsRoot.add(p);
@@ -659,6 +663,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         // мышка прошла паутину: она не исчезает — переносим её в propsRoot,
         // чтобы лежала до конца попытки (как упавшие вещи)
         if (mouse.position.z > Math.max(o.w1.z, o.w2.z) + WEB_RADIUS + 0.3) {
+            notePassed();
             for (const web of o.webs) {
                 if (!web) continue;
                 obstacleRoot.remove(web);
@@ -678,6 +683,15 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         const s = k * k * (3 - 2 * k); // smoothstep
         baseX = slideFrom + (slideTo - slideFrom) * s;
         if (k >= 1) slideT = -1;
+    }
+
+    // Мышка вышла за препятствие («испытание пройдено»). После ПЕРВОГО
+    // препятствия камера начинает ехать вперёд: по центральной дорожке
+    // со скоростью мышки, не привязываясь к её модели (см. getCamAdvance
+    // и камеру в main.js). Препятствия идут по очереди, поэтому при
+    // разруливании первого obstacleCount === 1.
+    function notePassed() {
+        if (obstacleCount === 1 && camTriggerZ === null) camTriggerZ = mouse.position.z;
     }
 
     function maybeSpawnObstacle() {
@@ -738,6 +752,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         lastLaneChange = -10;
         obstacleCount = 0;
         nextSpot = 0;
+        camTriggerZ = null;    // продвижение камеры сброшено: начнётся после первого препятствия
         lastKind = null;
         spots = OBSTACLE_SPOTS.map((s) => s + (Math.random() * 2 - 1) * SPOT_JITTER);
         caughtKind = null;
@@ -818,5 +833,16 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         cat.reset();
     }
 
-    return { start, update, stop };
+    // getCamAdvance/isActive нужны main.js для камеры: после того как мышка
+    // прошла первое препятствие, камера едет вперёд по центральной дорожке
+    // со скоростью мышки — не привязана к её модели (не подпрыгивает и
+    // не качается вместе с ней). Значение — на сколько метров камера
+    // продвинулась от пресета.
+    return {
+        start, update, stop,
+        getCamAdvance: () => camTriggerZ === null
+            ? 0
+            : Math.max(0, mouse.position.z - camTriggerZ),
+        isActive: () => state !== 'idle',
+    };
 }

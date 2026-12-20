@@ -84,10 +84,18 @@ const PLACEHOLDER_TEXT = {
 const game = createCatMode({ scene, cat, decorMice: mice });
 const mouseGame = createMouseMode({ scene, cat, decorMice: mice, boxes });
 
+// Камера режима мышки: за моделью мышки не следит (не подпрыгивает и не
+// качается вместе с ней). Пока мышка не прошла первое препятствие, камера
+// стоит на пресете; после — едет вперёд по центральной дорожке со скоростью
+// мышки (mouse-game.getCamAdvance() возвращает, на сколько метров мышка
+// ушла вперёд от этой точки).
+let mouseCamOn = false;
+
 function showMenu() {
     screenMenu.classList.remove('hidden');
     screenPlaceholder.classList.add('hidden');
     mouseGame.stop();
+    mouseCamOn = false;
     setCameraPreset('menu');
 }
 
@@ -113,6 +121,7 @@ function startMouseGame() {
     game.stop(); // на всякий случай: режим кошки не должен мешать
     setCameraPreset('mouse');
     mouseGame.start();
+    mouseCamOn = true; // камера поедет вперёд после первого препятствия мышки
 }
 
 function onButton(fn) {
@@ -172,6 +181,14 @@ function animate() {
         camCurrent.fov = camFrom.fov + (camTarget.fov - camFrom.fov) * s;
         camera.fov = camCurrent.fov;
         camera.updateProjectionMatrix();
+    }
+    // Режим мышки: продвижение камеры — после прилёта в пресет 'mouse' и
+    // прохождения мышкой первого препятствия камера едет вперёд по
+    // центральной дорожке со скоростью мышки (x/y — пресет, не модель)
+    if (mouseCamOn && camTween >= 1 && mouseGame.isActive()) {
+        const adv = mouseGame.getCamAdvance();
+        camCurrent.pos.set(CAMERAS.mouse.pos.x, CAMERAS.mouse.pos.y, CAMERAS.mouse.pos.z + adv);
+        camCurrent.look.set(CAMERAS.mouse.look.x, CAMERAS.mouse.look.y, CAMERAS.mouse.look.z + adv);
     }
     camera.position.copy(camCurrent.pos);
     camera.lookAt(camCurrent.look);
