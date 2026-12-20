@@ -1,7 +1,11 @@
 // Игровая логика режима «Кошка»: три дорожки, мышки, таймер, отсчёт, победа/проигрыш.
 // Дорожки: A = слева (x=-1.2), S = по центру (x=0), D = справа (x=+1.2).
+// Мышки бегут не строго по прямой: вдоль дорожки добавлено случайное боковое
+// покачивание (см. js/mouse-wobble.js); на логику поимки оно не влияет —
+// кошка по-прежнему ловит по индексу дорожки, покачивание только визуальное.
 import * as THREE from 'three';
 import { createMouseModel } from './models.js';
+import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
 import { playClick, playScore, playWin, playLose } from './audio.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек
@@ -66,7 +70,7 @@ export function createCatMode({ scene, cat, decorMice }) {
     let cdT = 0;              // время внутри текущего слова отсчёта
     let cdIdx = 0;            // индекс текущего слова (3-е = «Старт!»)
     let spawnTimer = 0;
-    const mice = [];          // активные мышки: { lane, progress, eatChecked, eatenT, mesh }
+    const mice = [];          // активные мышки: { lane, progress, eatChecked, eatenT, baseX, wobble, mesh }
     // Накопительная вероятность реакции (б): одинаковые решения её снижают, побег сбрасывает к 0.5
     let laneChangeProb = 0.5;
 
@@ -108,7 +112,8 @@ export function createCatMode({ scene, cat, decorMice }) {
         mesh.position.set(LANES[lane], 0, PATH_START_Z);
         mesh.rotation.set(0, 0, 0); // модель смотрит в +z (к сыру)
         mice.push({ lane, progress: 0, eatChecked: false, eatenT: -1,
-                    reacted: false, fleeing: false, laneChangePending: false, laneT: -1, mesh });
+                    reacted: false, fleeing: false, laneChangePending: false, laneT: -1,
+                    baseX: LANES[lane], wobble: createWobble(), mesh });
     }
 
     function clearMice() {
@@ -162,7 +167,6 @@ export function createCatMode({ scene, cat, decorMice }) {
                     laneChangeProb /= 2;           // то же решение подряд — у следующей вдвое меньше шансов
                 } else {
                     m.fleeing = true;              // (а) развернуться и убегать обратно
-                    m.mesh.rotation.y = Math.PI;
                     laneChangeProb = 0.5;          // новое решение — сброс к стандарту 50/50
                 }
             }
@@ -172,6 +176,9 @@ export function createCatMode({ scene, cat, decorMice }) {
                 m.progress -= dt / RUN_TIME;
                 const uf = Math.max(m.progress, 0);
                 m.mesh.position.z = PATH_START_Z + (PATH_END_Z - PATH_START_Z) * uf;
+                m.mesh.position.x = m.baseX + wobbleOffset(m.wobble, uf);
+                // направление движения при побеге — (-slope, -L), т.е. разворот + наклон по дуге
+                m.mesh.rotation.y = Math.PI + Math.atan2(wobbleSlope(m.wobble, uf), PATH_END_Z - PATH_START_Z);
                 m.mesh.position.y = Math.abs(Math.sin(uf * Math.PI * 6)) * 0.045;
                 if (m.progress <= 0) {
                     m.mesh.visible = false;
@@ -185,7 +192,7 @@ export function createCatMode({ scene, cat, decorMice }) {
                 m.laneChangePending = false;
                 const adj = ADJACENT[m.lane];
                 const newLane = adj[(Math.random() * adj.length) | 0];
-                m.fromX = m.mesh.position.x;
+                m.fromX = m.baseX; // от центра дорожки, без текущего покачивания
                 m.toX = LANES[newLane];
                 m.lane = newLane;
                 m.laneT = 0;
@@ -194,13 +201,16 @@ export function createCatMode({ scene, cat, decorMice }) {
                 m.laneT += dt;
                 const kl = Math.min(m.laneT / LANE_CHANGE_TIME, 1);
                 const s = kl * kl * (3 - 2 * kl); // smoothstep
-                m.mesh.position.x = m.fromX + (m.toX - m.fromX) * s;
+                m.baseX = m.fromX + (m.toX - m.fromX) * s;
                 if (kl >= 1) m.laneT = -1;
             }
 
             m.progress += dt / RUN_TIME;
             const u = Math.min(m.progress, 1);
             m.mesh.position.z = PATH_START_Z + (PATH_END_Z - PATH_START_Z) * u;
+            // боковое покачивание вдоль дорожки; разворот по касательной к дуге
+            m.mesh.position.x = m.baseX + wobbleOffset(m.wobble, u);
+            m.mesh.rotation.y = Math.atan2(wobbleSlope(m.wobble, u), PATH_END_Z - PATH_START_Z);
             // подпрыгивание на бегу
             m.mesh.position.y = Math.abs(Math.sin(u * Math.PI * 6)) * 0.045;
 
