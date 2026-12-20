@@ -1,7 +1,8 @@
 // Точка входа: рендерер, сцена чердака, менеджер экранов, камеры, игровой цикл.
 import * as THREE from 'three';
-import { createAttic, createLights, createBoxes, createWallDecor, createCat, createMice, createCheese } from './models.js';
+import { createAttic, createLights, createBoxes, createWallDecor, createSpiderWeb, createCat, createMice, createCheese } from './models.js';
 import { createCatMode } from './cat-game.js';
+import { createMouseMode } from './mouse-game.js';
 import { initAudio, playClick } from './audio.js';
 
 // --- Рендерер / сцена / камера ---
@@ -33,6 +34,9 @@ scene.add(mice.group);
 
 const cheese = createCheese();
 scene.add(cheese);
+
+const spiderWeb = createSpiderWeb();
+scene.add(spiderWeb.group);
 
 // --- Пресеты камер (зафиксированы в плане) ---
 const CAMERAS = {
@@ -73,12 +77,14 @@ const PLACEHOLDER_TEXT = {
     mouse: 'Режим «Мышка» — в разработке. Побег от кошки по чердаку скоро появится.',
 };
 
-// --- Режим кошки ---
+// --- Режимы игры ---
 const game = createCatMode({ scene, cat, decorMice: mice });
+const mouseGame = createMouseMode({ scene, cat, decorMice: mice });
 
 function showMenu() {
     screenMenu.classList.remove('hidden');
     screenPlaceholder.classList.add('hidden');
+    mouseGame.stop();
     setCameraPreset('menu');
 }
 
@@ -93,8 +99,17 @@ function showPlaceholder(mode) {
 function startCatGame() {
     screenMenu.classList.add('hidden');
     screenPlaceholder.classList.add('hidden');
+    mouseGame.stop(); // на всякий случай: режим мышки не должен мешать
     setCameraPreset('cat');
     game.start();
+}
+
+function startMouseGame() {
+    screenMenu.classList.add('hidden');
+    screenPlaceholder.classList.add('hidden');
+    game.stop(); // на всякий случай: режим кошки не должен мешать
+    setCameraPreset('mouse');
+    mouseGame.start();
 }
 
 function onButton(fn) {
@@ -106,8 +121,12 @@ function onButton(fn) {
 }
 
 document.getElementById('btn-cat').addEventListener('click', onButton(startCatGame));
-document.getElementById('btn-mouse').addEventListener('click', onButton(() => showPlaceholder('mouse')));
+document.getElementById('btn-mouse').addEventListener('click', onButton(startMouseGame));
 document.getElementById('btn-back').addEventListener('click', onButton(showMenu));
+document.getElementById('btn-mouse-back').addEventListener('click', onButton(() => {
+    mouseGame.stop();
+    showMenu();
+}));
 document.getElementById('btn-replay').addEventListener('click', onButton(() => game.start()));
 document.getElementById('btn-menu2').addEventListener('click', onButton(() => {
     game.stop();
@@ -132,7 +151,9 @@ function animate() {
 
     cat.update(dt, elapsed);
     mice.update(dt, elapsed);
+    spiderWeb.update(dt, elapsed);
     game.update(dt);
+    mouseGame.update(dt);
 
     // Плавный переход камеры между пресетами (позиция, цель и fov)
     if (camTween < 1) {

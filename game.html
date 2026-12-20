@@ -212,6 +212,28 @@
             text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
         }
 
+        /* ---- HUD режима мышки (шаг 1: только кнопка выхода) ---- */
+        #screen-mouse {
+            justify-content: flex-end;
+            align-items: flex-start;
+            padding: 18px;
+        }
+
+        #btn-mouse-back {
+            padding: 10px 22px;
+            font-size: 15px;
+            font-family: inherit;
+            color: #f5e9d3;
+            background: rgba(245, 233, 211, 0.12);
+            border: 1px solid rgba(245, 233, 211, 0.45);
+            border-radius: 10px;
+            cursor: pointer;
+            transition: background 0.12s ease, transform 0.12s ease;
+        }
+
+        #btn-mouse-back:hover { background: rgba(245, 233, 211, 0.25); transform: translateY(-2px); }
+        #btn-mouse-back:active { transform: translateY(0); }
+
         /* ---- Экран результата ---- */
         #screen-result {
             justify-content: center;
@@ -331,6 +353,10 @@
                 <span class="lane-label">дорожка справа</span>
             </div>
         </div>
+    </div>
+
+    <div id="screen-mouse" class="screen hidden">
+        <button id="btn-mouse-back">← В меню</button>
     </div>
 
     <div id="screen-result" class="screen hidden">

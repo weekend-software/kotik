@@ -554,6 +554,255 @@ export function createWallDecor() {
 }
 
 // ---------------------------------------------------------------------------
+// Паутина в углу между стеной с окном (x = -4) и стеной мышек (z = -4, там
+// коробки), и паучок на ней. Паутина — «орбитальное» ветвление: радиальные
+// нити от центра к якорям на задней стене, карнизе и скате крыши, плюс
+// ловчая спираль. По углу идёт отдельная нить-«тропа»: паучок иногда
+// спускается и поднимается по ней, иногда сидит у центра.
+// ---------------------------------------------------------------------------
+
+// Центр паутины — в углу, чуть в стороне от ребра, чтобы нити были видны.
+const WEB_HUB = [-3.80, 1.80, -3.80];
+
+// Якоря нитей: задняя стена (z = -4), скат крыши, угол у карниза и «левая
+// стена» (ниже карниза она открыта — нити там уходят в темноту).
+const WEB_ANCHORS = {
+    top:  [-3.96, 2.44, -3.96], // угол у карниза
+    w1:   [-3.55, 2.38, -3.98],
+    w2:   [-3.10, 2.22, -3.98],
+    roof: [-3.70, 2.71, -3.55], // на скате крыши (z = -3.55 → y ≈ 2.72)
+    l1:   [-3.98, 2.30, -3.55],
+    l2:   [-3.98, 2.05, -3.10],
+    b3:   [-3.98, 1.15, -3.60],
+    bot:  [-3.97, 1.05, -3.97], // нижний угол
+    b2:   [-3.60, 1.10, -3.98],
+};
+
+// Циклический порядок якорей для ловчей спирали (вид из комнаты: справа,
+// сверху, слева, снизу).
+const WEB_SPIRAL_ORDER = ['w2', 'w1', 'top', 'roof', 'l1', 'l2', 'b3', 'bot', 'b2'];
+
+// Станции паучка на паутине: отдых у центра, верх и низ угловой нити.
+const SPIDER_REST = [-3.83, 1.80, -3.83];
+const SPIDER_TOP = [-3.95, 2.36, -3.95];
+const SPIDER_BOT = [-3.96, 1.10, -3.96];
+
+function lerp3(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+// Нить a→b разбивается на N отрезков с провисанием по -y (парабола, концы на месте).
+function sagPush(out, a, b, sag, n = 4) {
+    let prev = a;
+    for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        const p = lerp3(a, b, t);
+        p[1] -= sag * 4 * t * (1 - t);
+        out.push(prev[0], prev[1], prev[2], p[0], p[1], p[2]);
+        prev = p;
+    }
+}
+
+// Все нити паутины одним списком отрезков для LineSegments.
+function buildWebThreads() {
+    const pts = [];
+    const H = WEB_HUB;
+    // Радиальные нити от центра к якорям — прямые, как у настоящего паучьего круга
+    for (const key of WEB_SPIRAL_ORDER) {
+        pts.push(H[0], H[1], H[2], ...WEB_ANCHORS[key]);
+    }
+    // Угловая нить — «тропа» паучка
+    pts.push(...WEB_ANCHORS.top, ...WEB_ANCHORS.bot);
+    // парочка «запутанных» перемычек для неопрятности
+    sagPush(pts, WEB_ANCHORS.w2, WEB_ANCHORS.l1, 0.03);
+    sagPush(pts, WEB_ANCHORS.w1, WEB_ANCHORS.b2, 0.03);
+    sagPush(pts, WEB_ANCHORS.roof, WEB_ANCHORS.b3, 0.035);
+    // Ловчая спираль: три кольца между радиалами, с лёгким провисанием
+    for (const f of [0.45, 0.65, 0.85]) {
+        const n = WEB_SPIRAL_ORDER.length;
+        for (let i = 0; i < n; i++) {
+            const a = lerp3(H, WEB_ANCHORS[WEB_SPIRAL_ORDER[i]], f);
+            const b = lerp3(H, WEB_ANCHORS[WEB_SPIRAL_ORDER[(i + 1) % n]], f);
+            sagPush(pts, a, b, 0.02);
+        }
+    }
+    return pts;
+}
+
+// Паучок: брюшко + головогрудь + 8 тонких лап. Модель смотрит вдоль +z
+// (головогрудь впереди), ориентация задаётся в createSpiderWeb.
+function makeSpider() {
+    const g = new THREE.Group();
+    const bodyMat = lambert(0x171310);
+    // Контрастная окраска: тёмный паук почти теряется на фоне чердака,
+    // поэтому зелёные полоски, светло-серые кончики лап и красные глаза.
+    const stripeMat = lambert(0x8fce5a, { emissive: 0x24430f });
+    const footMat = lambert(0xc9ced8);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3226 });
+
+    const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.05, 7, 6), bodyMat);
+    abdomen.scale.set(1, 0.9, 1.2);
+    abdomen.position.set(0, 0.005, -0.05);
+    g.add(abdomen);
+
+    // Зелёные полоски: три кольца-обода вокруг брюшка. Радиус тора равен
+    // радиусу сечения брюшка в этом срезе (эллипс 1:0.9 — тор масштабируется
+    // по y так же), поэтому полоски облегают тело точно, без зазоров.
+    for (const dz of [-0.025, 0, 0.025]) {
+        const k = Math.sqrt(1 - (dz / 0.06) ** 2);
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.05 * k, 0.004, 4, 10), stripeMat);
+        band.scale.set(1, 0.9, 1); // сечение брюшка — эллипс, как у масштаба сферы
+        band.position.set(0, 0.005, -0.05 + dz);
+        g.add(band);
+    }
+
+    const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 5), bodyMat);
+    thorax.position.set(0, 0, 0.02);
+    g.add(thorax);
+
+    // Красные глаза: материал без затенения — «светятся» даже в тёмном углу
+    const eyeGeo = new THREE.SphereGeometry(0.0075, 6, 5);
+    for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(sx * 0.013, 0.014, 0.044);
+        g.add(eye);
+    }
+
+    // Лапы: пивот у крепления, cylinder наклонена вниз-в сторону; fan по z
+    const legGeo = new THREE.CylinderGeometry(0.004, 0.0025, 0.085, 4);
+    const footGeo = new THREE.SphereGeometry(0.0055, 5, 4);
+    const legs = [];
+    for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+            const leg = new THREE.Group();
+            leg.position.set(side * 0.024, 0.004, 0.032 - i * 0.021);
+            const limb = new THREE.Mesh(legGeo, bodyMat);
+            limb.position.set(0, -0.0425, 0); // верхний конец в пивоте
+            leg.add(limb);
+            // Светло-серый кончик лапы
+            const foot = new THREE.Mesh(footGeo, footMat);
+            foot.position.set(0, -0.085, 0);
+            leg.add(foot);
+            const baseZ = -side * (2.05 + i * 0.12);
+            const baseX = (i - 1.5) * 0.3;
+            leg.rotation.set(baseX, 0, baseZ);
+            g.add(leg);
+            legs.push({ leg, baseX, baseZ, phase: (i * 1.7 + (side + 1) * 0.9) });
+        }
+    }
+
+    g.traverse((o) => {
+        if (o.isMesh) o.castShadow = true;
+    });
+
+    return { group: g, legs };
+}
+
+export function createSpiderWeb() {
+    const group = new THREE.Group();
+
+    // Нити паутины
+    const threadGeo = new THREE.BufferGeometry();
+    threadGeo.setAttribute('position', new THREE.Float32BufferAttribute(buildWebThreads(), 3));
+    const threads = new THREE.LineSegments(
+        threadGeo,
+        new THREE.LineBasicMaterial({ color: 0xdfe6ee, transparent: true, opacity: 0.55 })
+    );
+    group.add(threads);
+
+    // Паучок
+    const spider = makeSpider();
+    group.add(spider.group);
+    spider.group.position.set(...SPIDER_REST);
+
+    // --- Машина состояний: «сидит» ↔ «лезет по тропе» ---
+    const STATIONS = { rest: SPIDER_REST, top: SPIDER_TOP, bot: SPIDER_BOT };
+    let station = 'rest';       // текущая/целевая станция
+    let moving = false;
+    let from = [...SPIDER_REST];
+    let to = [...SPIDER_REST];
+    let tState = 0;             // время в текущем состоянии
+    let dwell = 2 + Math.random() * 3; // сколько сидим на станции
+    let moveDur = 3;
+    let legPhase = 0;           // накопленная фаза «бегушка» лап
+
+    // Куда паучок двинется дальше: с отдыха — вверх или вниз, с конца тропы —
+    // обычно на другой конец, изредка обратно к центру. «Иногда» = случайные
+    // простои и направления.
+    function pickNext() {
+        const r = Math.random();
+        if (station === 'rest') return r < 0.45 ? 'top' : r < 0.9 ? 'bot' : 'rest';
+        if (r < 0.7) return station === 'top' ? 'bot' : 'top';
+        return 'rest';
+    }
+
+    // Плавный разворот: цельные ориентации интерполируются slerp-ом.
+    const _orient = new THREE.Object3D();
+    const _targetQuat = new THREE.Quaternion();
+    const _roomDir = new THREE.Vector3(0.7, 0, 0.7); // «в комнату» от угла
+    const _lookAt = new THREE.Vector3();
+
+    function update(dt, elapsed) {
+        tState += dt;
+        if (!moving) {
+            if (tState >= dwell) {
+                const next = pickNext();
+                if (next === station) {
+                    dwell = 1.5 + Math.random() * 3; // просто передумал — посидим ещё
+                    tState = 0;
+                } else {
+                    moving = true;
+                    tState = 0;
+                    from = [...STATIONS[station]];
+                    to = [...STATIONS[next]];
+                    moveDur = 2 + Math.random() * 2.5;
+                    station = next;
+                }
+            }
+        } else if (tState >= moveDur) {
+            moving = false;
+            tState = 0;
+            dwell = 2 + Math.random() * 4;
+            from = [...to];
+        }
+
+        // Позиция: по пути — smoothstep между станциями, иначе — на станции
+        let pos;
+        if (moving) {
+            const p = Math.min(tState / moveDur, 1);
+            pos = lerp3(from, to, p * p * (3 - 2 * p));
+        } else {
+            pos = from;
+        }
+        // Лёгкое покачивание телу при движении
+        legPhase += dt * (moving ? 16 : 2.2);
+        const bob = moving ? Math.sin(legPhase * 0.5) * 0.004 : 0;
+        spider.group.position.set(pos[0], pos[1] + bob, pos[2]);
+
+        // Ориентация: в пути — по направлению движения, на станции — в комнату
+        if (moving) {
+            _lookAt.set(to[0] - from[0], to[1] - from[1], to[2] - from[2]).add(spider.group.position);
+        } else {
+            _lookAt.copy(spider.group.position).add(_roomDir);
+        }
+        _orient.position.copy(spider.group.position);
+        _orient.lookAt(_lookAt);
+        _targetQuat.copy(_orient.quaternion);
+        spider.group.quaternion.slerp(_targetQuat, 1 - Math.exp(-8 * dt));
+
+        // Лапы: при движении «бегутик», в покое — едва заметное дрожание
+        const amp = moving ? 0.3 : 0.03;
+        for (const l of spider.legs) {
+            const sway = Math.sin(legPhase + l.phase) * amp;
+            l.leg.rotation.x = l.baseX + sway;
+            l.leg.rotation.z = l.baseZ + sway * 0.4;
+        }
+    }
+
+    return { group, update };
+}
+
+// ---------------------------------------------------------------------------
 // Кошка: сидит лицом к -z (к коробкам). Idle — иногда «облизывает лапу».
 // ---------------------------------------------------------------------------
 
