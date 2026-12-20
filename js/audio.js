@@ -69,3 +69,88 @@ export function playLose() {
     tone({ freq: 392, dur: 0.25, type: 'sawtooth', gain: 0.1 });
     tone({ freq: 262, dur: 0.45, type: 'sawtooth', gain: 0.1, when: 0.22 });
 }
+
+/** Вещь падает на пол — тяжёлое «тыдыщ!». */
+export function playThud() {
+    tone({ freq: 420, slideTo: 120, dur: 0.07, type: 'triangle', gain: 0.28 });         // «ты» — острая атака
+    tone({ freq: 150, slideTo: 50, dur: 0.3, type: 'sine', gain: 0.5, when: 0.015 });   // «дыщ» — глухой удар
+    tone({ freq: 90, slideTo: 42, dur: 0.22, type: 'triangle', gain: 0.26, when: 0.015 }); // низкий добивающий отскок
+}
+
+/** Грозное кошачье «мяяяяу!» — кошка готовится к прыжку. */
+export function playCatMeow() {
+    const c = ensureContext();
+    if (!c) return;
+    const t0 = c.currentTime;
+    const dur = 0.9;
+    const osc = c.createOscillator();
+    const lfo = c.createOscillator();
+    const lfoGain = c.createGain();
+    const filter = c.createBiquadFilter();
+    const g = c.createGain();
+    osc.type = 'sawtooth';
+    // контур: подъём «мя» — дрожащее удержание «я-я-я» — спад «у-у»
+    osc.frequency.setValueAtTime(310, t0);
+    osc.frequency.exponentialRampToValueAtTime(540, t0 + 0.18);
+    osc.frequency.setValueAtTime(540, t0 + 0.5);
+    osc.frequency.exponentialRampToValueAtTime(200, t0 + dur);
+    // вибрато с нарастающей глубиной — «зловещее» урчание
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(7, t0);
+    lfo.frequency.linearRampToValueAtTime(12, t0 + 0.5);
+    lfoGain.gain.setValueAtTime(8, t0);
+    lfoGain.gain.linearRampToValueAtTime(30, t0 + 0.5);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    // приглушающий фильтр, чтобы не резало слух
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1600, t0);
+    filter.frequency.exponentialRampToValueAtTime(650, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.06);
+    g.gain.setValueAtTime(0.22, t0 + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(c.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.05);
+    lfo.start(t0);
+    lfo.stop(t0 + dur + 0.05);
+}
+
+/** Один импульс «вж» — короткий жужжащий тык с быстрой модуляцией громкости. */
+function buzzPulse(when) {
+    const c = ensureContext();
+    if (!c) return;
+    const t0 = c.currentTime + when;
+    const dur = 0.11;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    const lfo = c.createOscillator();
+    const lfoGain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240, t0);
+    osc.frequency.exponentialRampToValueAtTime(165, t0 + dur);
+    // «вж»-дрожание: быстрая амплитудная модуляция громкости, к концу импульса уходит на нет
+    lfo.type = 'square';
+    lfo.frequency.setValueAtTime(30, t0);
+    lfoGain.gain.setValueAtTime(0.05, t0);
+    lfoGain.gain.linearRampToValueAtTime(0, t0 + dur);
+    lfo.connect(lfoGain);
+    lfoGain.connect(g.gain);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(c.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
+    lfo.start(t0);
+    lfo.stop(t0 + dur + 0.03);
+}
+
+/** Паучье «вж-вж-вж-ж»: пауки спускаются и плетут паутину. */
+export function playSpiderBuzz(pulses = 4) {
+    for (let i = 0; i < pulses; i++) buzzPulse(i * 0.14);
+}

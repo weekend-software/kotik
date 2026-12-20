@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createMouseModel, createFallingProp, createFloorWeb, makeSpider } from './models.js';
 import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
 import { createCountdown } from './countdown.js';
-import { playClick, playLose } from './audio.js';
+import { playClick, playLose, playThud, playCatMeow, playSpiderBuzz } from './audio.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
@@ -44,7 +44,7 @@ const HIGHLIGHT_COLOR = 0xe0453a;  // красный для предупрежд
 // Прыжок кошки: красный круг на дорожке мышки на пути впереди; спустя CAT_FUSE
 // секунд кошка бросается в точку. Не отошли — съела; отошли — кошка остаётся
 // там отдыхать и следить за мышкой (TODO).
-const CAT_FUSE = 3.0;
+const CAT_FUSE = 2.0;              // предупреждение: ~2 с мигания (было 3.0 — по feedback)
 const CAT_LEAP_TIME = 0.5;         // длительность полёта кошки
 const CAT_CATCH_RADIUS = 0.5;      // радиус «кошка приземлилась на мышку»
 const CAT_RESOLVE_AHEAD = 0.8;     // мышка прошла точку на столько — препятствие разрулено
@@ -53,7 +53,7 @@ const CAT_RESOLVE_AHEAD = 0.8;     // мышка прошла точку на с
 // вещь падает так, чтобы накрыть обе дорожки: высокая (торшер, вешалка) падает
 // лёжа поперёк дорожек, компактная (коробка, книги) — по две, на каждую дорожку.
 // Попали под удар — проигрыш.
-const FALL_FUSE = 3.0;             // предупреждение до падения
+const FALL_FUSE = 2.0;             // предупреждение: ~2 с мигания (было 3.0 — по feedback)
 const FALL_LEN = 1.0;              // длина прямоугольника вдоль z
 const FALL_HALF_W = 0.95;          // полуширина зоны опасности: уже визуального
                                    // прямоугольника (1.2), с запасом на покачивание,
@@ -366,6 +366,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             if (o.t >= CAT_FUSE) {
                 o.phase = 'leap';
                 o.t = 0;
+                playCatMeow(); // грозное «мяяяяу!» — начинается вместе с прыжком
                 if (!o.from) {
                     // взлёт из-за кадра: из-за спины камеры, по дорожке мышки
                     o.from = { x: o.target.x, z: PATH_START_Z - 1.5 };
@@ -452,30 +453,46 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                         return prop;
                     });
                 }
+                // На какой высоте вещь лежит на полу: после поворота низшая точка
+                // модели может уйти ниже пола (упавший торшер / вешалка проваливается
+                // наполовину). Считаем «полое» смещение в позе приземления — вещь
+                // должна лежать на полу, а не проваливаться в него.
+                for (const p of o.props) {
+                    p.rotation.set(0, 0, o.horizontal ? Math.PI / 2 : 0);
+                    const box = new THREE.Box3().setFromObject(p);
+                    p.userData.restY = FALL_HEIGHT - box.min.y;
+                    if (!o.horizontal) {
+                        p.rotation.x = 0.12; // вернуть позу взлёта для падения
+                        p.rotation.z = 0.08;
+                    }
+                }
+                // Зона больше не мигает: вещь уже падает — опасность не «будущая»
+                o.rect.material.opacity = 0.35;
+                o.rect.scale.set(1, 1, 1);
             }
             return;
         }
         if (o.phase === 'falling') {
             const k = Math.min(o.t / FALL_TIME, 1);
-            const y = FALL_HEIGHT * (1 - k * k); // ускорение к земле
             for (const p of o.props) {
-                p.position.y = y;
+                // ускорение к земле: от FALL_HEIGHT до «полой» высоты вещи
+                p.position.y = FALL_HEIGHT + (p.userData.restY - FALL_HEIGHT) * k * k;
                 if (o.horizontal) p.rotation.z = Math.PI / 2 + 0.06 * Math.sin(o.t * 10);
                 else p.rotation.z = 0.08 + 0.1 * Math.sin(o.t * 12); // кувыркание по пути
             }
-            pulseHighlight(o.rect, 0.35);
             if (k >= 1) {
                 for (const p of o.props) {
-                    p.position.y = 0;
+                    p.position.y = p.userData.restY;
                     p.rotation.set(0, 0, o.horizontal ? Math.PI / 2 : 0);
                 }
+                playThud(); // «тыдыщ!» — вещь ударилась о пол
                 o.phase = 'lingering';
                 o.t = 0;
             }
             return;
         }
-        // lingering: вещь лежит на земле — опасность, пока мышка не прошла зону
-        pulseHighlight(o.rect, 0.35);
+        // lingering: вещь лежит на земле — опасность, пока мышка не прошла зону.
+        // Зона не мигает: мигание обозначает только будущую опасность (фазы fuse/предупреждение).
         if (Math.abs(mouse.position.x - o.cx) < FALL_HALF_W &&
             Math.abs(mouse.position.z - o.cz) < FALL_LEN / 2) {
             caught('fall');
@@ -529,6 +546,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 o.t = 0;
                 // по одному пауку на каждый круг — одновременно
                 o.spiders = [makeSpiderAt(o.w1.x, o.w1.z), makeSpiderAt(o.w2.x, o.w2.z)];
+                playSpiderBuzz(4); // пауки спускаются: «вж-вж-вж-ж» (~0.56 с ≈ длительность спуска)
             }
             return;
         }
@@ -546,6 +564,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 for (const s of o.spiders) s.spider.position.y = 0.06;
                 o.phase = 'spin';
                 o.t = 0;
+                playSpiderBuzz(2); // плетение: короткий «вж-вж» (~0.28 с ≈ длительность spin)
             }
             return;
         }
