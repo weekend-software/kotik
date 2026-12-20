@@ -4,7 +4,7 @@ import { createAttic, createLights, createBoxes, createWallDecor, createSpiderWe
 import { createCatMode } from './cat-game.js';
 import { createMouseMode } from './mouse-game.js';
 import { initAudio, playClick } from './audio.js';
-import { startMusic, stopMusic } from './music.js';
+import { startMusic } from './music.js';
 import { CAT_VARIANTS } from './cat-variants.js';
 
 // --- Рендерер / сцена / камера ---
@@ -93,12 +93,26 @@ const mouseGame = createMouseMode({ scene, cat, decorMice: mice, boxes });
 // ушла вперёд от этой точки).
 let mouseCamOn = false;
 
+// Музыка меню — классическая аранжировка той же темы. Политика автоплея:
+// AudioContext звучит только после жеста пользователя, поэтому музыка
+// стартует на первом pointerdown/keydown (если к тому моменту открыто меню);
+// showMenu() запускает её сразу, если аудио уже «разбужено».
+let audioWoken = false;
+function wakeAudio() {
+    if (audioWoken) return;
+    audioWoken = true;
+    initAudio();
+    if (!screenMenu.classList.contains('hidden')) startMusic('classical');
+}
+window.addEventListener('pointerdown', wakeAudio);
+window.addEventListener('keydown', wakeAudio);
+
 function showMenu() {
     screenMenu.classList.remove('hidden');
     screenPlaceholder.classList.add('hidden');
     mouseGame.stop();
     mouseCamOn = false;
-    stopMusic(); // в меню фоновой музыки нет: она звучит только в режимах
+    if (audioWoken) startMusic('classical'); // тема меню; до жеста стартует wakeAudio()
     setCameraPreset('menu');
 }
 

@@ -19,9 +19,10 @@ test('midiToFreq: эталонные ноты', () => {
     assert.ok(Math.abs(midiToFreq(60) - 261.6256) < 1e-3);     // до первой октавы
 });
 
-test('barDuration: джаз 112 BPM ≈ 2.143 с, фокстрот 120 BPM = 2 с', () => {
+test('barDuration: джаз 112 BPM ≈ 2.143 с, фокстрот 120 BPM = 2 с, классика 100 BPM = 2.4 с', () => {
     assert.ok(Math.abs(barDuration('jazz') - 240 / 112) < 1e-9);
     assert.ok(Math.abs(barDuration('foxtrot') - 2.0) < 1e-9);
+    assert.ok(Math.abs(barDuration('classical') - 2.4) < 1e-9);
 });
 
 test('джаз: шагающий бас — кварта на каждый бит, круг Cmaj7|A7|Dm7|G7', () => {
@@ -100,8 +101,50 @@ test('мелодия: ноты в разумном диапазоне и укл�
     }
 });
 
+test('classical: та же тема, что у джаза — мелодия нот-в-ноту, ритм ровный', () => {
+    // регистр мелодии (G4 и выше) отличим от аккомпанемента (альберти/бас ≤ D4)
+    const melFreqs = (style) => [0, 1, 2, 3].map((bar) =>
+        collect(style, bar, 0)
+            .filter((n) => n.freq >= midiToFreq(67))
+            .map((n) => n.freq));
+    assert.deepEqual(melFreqs('classical'), melFreqs('jazz'), 'мелодия совпадает с джазовой нот-в-ноту');
+    // все события — на сетке восьмых: свинга в классике нет
+    const beat = barDuration('classical') / 4;
+    for (let bar = 0; bar < 4; bar++) {
+        for (const n of collect('classical', bar, 0)) {
+            const pos = n.t / (beat / 2); // позиция в восьмых от начала такта
+            assert.ok(Math.abs(pos - Math.round(pos)) < 1e-6,
+                `такт ${bar}: t=${n.t} не на сетке восьмых`);
+        }
+    }
+});
+
+test('classical: альберти — 8 восьмых за такт, два цикла одной четвёнки', () => {
+    const beat = 0.6; // 100 BPM
+    const t0 = 4;
+    const arp = collect('classical', 0, t0).filter((n) => n.type === 'sine' && n.gain === 0.026);
+    assert.equal(arp.length, 8);
+    arp.forEach((n, i) => {
+        assert.ok(Math.abs(n.t - (t0 + i * 0.5 * beat)) < 1e-9, `восьмая ${i}: t=${n.t}`);
+    });
+    const tones = arp.map((n) => Math.round(69 + 12 * Math.log2(n.freq / 440)));
+    assert.deepEqual(tones, [48, 55, 52, 60, 48, 55, 52, 60], 'цикл C3 G3 E3 C4 ×2');
+});
+
+test('classical: бас — корень на 1 долю, квинта на 3', () => {
+    const beat = 0.6;
+    const t0 = 6;
+    const bass = collect('classical', 0, t0)
+        .filter((n) => n.type === 'sine' && (n.gain === 0.07 || n.gain === 0.05));
+    assert.equal(bass.length, 2);
+    assert.ok(Math.abs(bass[0].t - t0) < 1e-9, 'корень — 1 доля');
+    assert.ok(Math.abs(bass[1].t - (t0 + 2 * beat)) < 1e-9, 'квинта — 3 доля');
+    assert.ok(Math.abs(bass[0].freq - midiToFreq(48)) < 1e-9, 'корень C3');
+    assert.ok(Math.abs(bass[1].freq - midiToFreq(55)) < 1e-9, 'квинта G3');
+});
+
 test('прогрессия зациклена: такт 4 идентичен такту 0', () => {
-    for (const style of ['jazz', 'foxtrot']) {
+    for (const style of ['jazz', 'foxtrot', 'classical']) {
         const a = collect(style, 0, 0);
         const b = collect(style, 4, 0);
         assert.deepEqual(a, b, `${style}: круг прогрессии`);
@@ -109,7 +152,7 @@ test('прогрессия зациклена: такт 4 идентичен т�
 });
 
 test('расписание детерминировано и все события внутри такта', () => {
-    for (const style of ['jazz', 'foxtrot']) {
+    for (const style of ['jazz', 'foxtrot', 'classical']) {
         const barDur = barDuration(style);
         const t0 = 100;
         const a = collect(style, 1, t0);

@@ -1,5 +1,6 @@
 // Фоновая музыка (TODO «Режим мышки»): полностью синтезированная на Web Audio,
-// без аудиофайлов. Стили: 'jazz' — режим кошки, 'foxtrot' — режим мышки.
+// без аудиофайлов. Стили: 'jazz' — режим кошки, 'foxtrot' — режим мышки,
+// 'classical' — главное меню (та же тема, что у джаза, классическая аранжировка).
 //
 // Архитектура: чистая функция scheduleBar() раскладывает такты в события нот
 // (проверяется тестами без аудио), а планировщик startMusic()/stopMusic()
@@ -66,7 +67,31 @@ const FOXTROT = {
     melodyGain: 0.028,
 };
 
-const STYLES = { jazz: JAZZ, foxtrot: FOXTROT };
+// Классика: 100 BPM, 4/4, без свинга — та же тема, что у джаза (тот же круг
+// Cmaj7 | A7 | Dm7 | G7 и те же ноты мелодии), но «классическая» подача:
+// альберти-бас (арпеджио восьмыми), мягкий тянучий бас корень/квинта и
+// напевная мелодия.
+const CLASSICAL = {
+    bpm: 100,
+    // бас: [корень на 1, квинта на 3]; arp: цикл альберти (восьмые, ×2 за такт)
+    chords: [
+        { bass: [48, 55], arp: [48, 55, 52, 60] }, // Cmaj7: C3 G3 | E3 C4
+        { bass: [45, 52], arp: [45, 52, 49, 57] }, // A7:   A2 E3 | C#3 A3
+        { bass: [50, 57], arp: [50, 57, 53, 62] }, // Dm7:  D3 A3 | F3 D4
+        { bass: [43, 50], arp: [43, 50, 47, 55] }, // G7:   G2 D3 | B2 G3
+    ],
+    // мелодия — те же ноты, что у джаза, но ровный ритм и длинные длительности
+    melody: [
+        [{ b: 0, d: 1.5, m: 76 }, { b: 1.5, d: 0.5, m: 74 }, { b: 2, d: 2, m: 72 }],
+        [{ b: 0, d: 1, m: 73 }, { b: 1, d: 1, m: 71 }, { b: 2, d: 1, m: 69 }, { b: 3, d: 1, m: 67 }],
+        [{ b: 0, d: 1, m: 74 }, { b: 1, d: 1, m: 76 }, { b: 2, d: 2, m: 72 }],
+        [{ b: 0, d: 1, m: 71 }, { b: 1, d: 1, m: 74 }, { b: 2, d: 1, m: 77 }, { b: 3, d: 1, m: 76 }],
+    ],
+    melodyType: 'sine',
+    melodyGain: 0.055,
+};
+
+const STYLES = { jazz: JAZZ, foxtrot: FOXTROT, classical: CLASSICAL };
 
 /** Длительность такта в секундах. */
 export function barDuration(style) {
@@ -75,7 +100,7 @@ export function barDuration(style) {
 
 /**
  * Расписание одного такта (чистая функция — тестируется без аудио).
- * @param {'jazz'|'foxtrot'} style
+ * @param {'jazz'|'foxtrot'|'classical'} style
  * @param {number} barIndex номер такта (циклируется по кругу прогрессии)
  * @param {number} t0 время начала такта в секундах (часы AudioContext)
  * @param {(note: object) => void} emit колбэк на каждое событие:
@@ -102,6 +127,19 @@ export function scheduleBar(style, barIndex, t0, emit) {
                 emit({ t: at(b), freq: midiToFreq(m), dur: 0.16, type: 'triangle', gain: 0.032, kind: 'tone' });
             }
         }
+    } else if (style === 'classical') {
+        // бас: корень на 1 и квинта на 3 доли — мягкие, тянучие
+        chord.bass.forEach((m, i) => {
+            emit({
+                t: at(i * 2), freq: midiToFreq(m), dur: beat * (i === 0 ? 1.7 : 1.5),
+                type: 'sine', gain: i === 0 ? 0.07 : 0.05, kind: 'tone',
+            });
+        });
+        // альберти: арпеджио восьмыми — два цикла четвёрок за такт
+        for (let i = 0; i < 8; i++) {
+            const m = chord.arp[i % chord.arp.length];
+            emit({ t: at(i * 0.5), freq: midiToFreq(m), dur: beat * 0.42, type: 'sine', gain: 0.026, kind: 'tone' });
+        }
     } else {
         // «oom»: бас корень/квинта на 1 и 3 доли
         chord.bass.forEach((m, i) => {
@@ -115,7 +153,7 @@ export function scheduleBar(style, barIndex, t0, emit) {
         }
     }
 
-    // мелодия (общая для обоих стилей)
+    // мелодия (общая для всех стилей)
     const mel = S.melody[barIndex % S.melody.length];
     for (const n of mel) {
         emit({
@@ -130,7 +168,7 @@ const LOOKAHEAD = 0.35;   // за сколько секунд до момент�
 const TICK_MS = 100;      // частота планировщика
 
 let timer = null;         // setInterval
-let style = null;         // текущий стиль ('jazz' | 'foxtrot')
+let style = null;         // текущий стиль ('jazz' | 'foxtrot' | 'classical')
 let master = null;        // общий узел музыки (тише эффектов, плавно гаснет)
 let noiseBuf = null;      // буфер белого шума (райдам)
 let nextBarT = 0;         // начало следующего такта (в часах ctx)
@@ -178,7 +216,7 @@ function tick() {
 
 /**
  * Запустить фоновую музыку. Тот же стиль повторно — no-op (музыка не сбрасывается).
- * @param {'jazz'|'foxtrot'} s
+ * @param {'jazz'|'foxtrot'|'classical'} s
  */
 export function startMusic(s) {
     if (!STYLES[s]) return;
