@@ -4,6 +4,7 @@ import { createAttic, createLights, createBoxes, createWallDecor, createSpiderWe
 import { createCatMode } from './cat-game.js';
 import { createMouseMode } from './mouse-game.js';
 import { initAudio, playClick } from './audio.js';
+import { startMusic, stopMusic } from './music.js';
 
 // --- Рендерер / сцена / камера ---
 const scene = new THREE.Scene();
@@ -96,6 +97,7 @@ function showMenu() {
     screenPlaceholder.classList.add('hidden');
     mouseGame.stop();
     mouseCamOn = false;
+    stopMusic(); // в меню фоновой музыки нет: она звучит только в режимах
     setCameraPreset('menu');
 }
 
@@ -113,6 +115,7 @@ function startCatGame() {
     mouseGame.stop(); // на всякий случай: режим мышки не должен мешать
     setCameraPreset('cat');
     game.start();
+    startMusic('jazz'); // фоновая музыка режима кошки — джаз
 }
 
 function startMouseGame() {
@@ -122,6 +125,7 @@ function startMouseGame() {
     setCameraPreset('mouse');
     mouseGame.start();
     mouseCamOn = true; // камера поедет вперёд после первого препятствия мышки
+    startMusic('foxtrot'); // фоновая музыка режима мышки — фокстрот
 }
 
 function onButton(fn) {

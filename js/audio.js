@@ -20,6 +20,11 @@ export function initAudio() {
     ensureContext();
 }
 
+/** Доступ к общему AudioContext (для music.js: музыка и эффекты в одном контексте). */
+export function getAudioContext() {
+    return ensureContext();
+}
+
 /**
  * Одна нота с AD-огибающей.
  * @param {{freq?: number, dur?: number, type?: OscillatorType, gain?: number,
