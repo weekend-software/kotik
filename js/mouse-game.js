@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createMouseModel, createFallingProp, createFloorWeb, makeSpider } from './models.js';
 import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
 import { createCountdown } from './countdown.js';
-import { playClick, playLose, playThud, playCatMeow, playSpiderBuzz } from './audio.js';
+import { playClick, playLose, playWin, playThud, playCatMeow, playSpiderBuzz } from './audio.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
@@ -89,6 +89,13 @@ const WEB_THREAD_TOP = 3.1;        // верх нитки, по которой �
 const CAUGHT_DELAY = 0.9;          // пауза от поимки до экрана результата
 const CAUGHT_FLIP = 0.4;           // длительность переворота мышки на спину
 
+// Победа (TODO «Режим мышки»): мышка пережила последнее испытание — подходит
+// к сыру, празднует и получает экран победы.
+const WIN_APPROACH = 0.3;          // на каком расстоянии от центра сыра мышка останавливается
+const WIN_WALK_TIME = 0.9;         // длительность подхода к сыру
+const WIN_CHEER_TIME = 0.7;        // побольные прыжки на месте у сыра
+const WIN_DELAY = WIN_WALK_TIME + WIN_CHEER_TIME; // от подхода к сыру до экрана победы
+
 const LOSE_TEXT = {
     cat: ['Кошка поймала мышку!',
           'Мышка не успела покинуть дорожку — кошачий прыжок оказался точен.'],
@@ -96,6 +103,12 @@ const LOSE_TEXT = {
           'Вещь упала ровно на дорожку мышки — из красного прямоугольника не успели уйти.'],
     web: ['Мышка запуталась в паутине!',
           'Паук сплёл паутину прямо на дорожке — мышка в ней застряла.'],
+};
+
+const WIN_TEXT = {
+    title: 'Мышка добежала до сыра!',
+    text: 'Все пять испытаний позади: даже последний прыжок кошки закончился коробкой ' +
+          'ей на голове. Сыр наш — победа!',
 };
 
 // «Рулетка» дорожек для зоны кошачьего прыжка: список шагов {start, end, lane} —
@@ -164,6 +177,9 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
 
     let caughtKind = null;     // чем поймали: 'cat' | 'fall' | 'web'
     let caughtT = 0;
+    let arriveT = 0;           // время с подхода к сыру (победная последовательность)
+    let winFrom = null;        // точка старта подхода к сыру {x, z}
+    let winTo = null;          // точка остановки у сыра {x, z}
 
     // Отсчёт старта (общий модуль, как в режиме кошки)
     const countdown = createCountdown(countdownEl, () => {
@@ -270,13 +286,19 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         }
     }
 
-    // Экран результата (пока только проигрыш; победа — следующий пункт TODO)
+    // Экран результата: проигрыш (kind — 'cat' | 'fall' | 'web') или победа ('win')
     function showResult(kind) {
         state = 'over';
-        const [title, text] = LOSE_TEXT[kind];
-        mouseResultPanel.className = 'result-panel lose';
-        mouseResultTitle.textContent = title;
-        mouseResultText.textContent = text;
+        const win = kind === 'win';
+        mouseResultPanel.className = win ? 'result-panel win' : 'result-panel lose';
+        if (win) {
+            mouseResultTitle.textContent = WIN_TEXT.title;
+            mouseResultText.textContent = WIN_TEXT.text;
+        } else {
+            const [title, text] = LOSE_TEXT[kind];
+            mouseResultTitle.textContent = title;
+            mouseResultText.textContent = text;
+        }
         screenMouse.classList.add('hidden');
         mouseResult.classList.remove('hidden');
     }
@@ -784,14 +806,51 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         if (state === 'running' && progress >= 1) arrive();
     }
 
-    // Мышка дошла до сыра: остановка и разворот к нему. Экран победы —
-    // отдельный пункт TODO; кошка, отдыхающая на поле, продолжает следить.
+    // Мышка дошла до конца пути и пережила все испытания: победная
+    // последовательность (TODO «Режим мышки») — подход к сыру, побольные
+    // прыжки, экран победы. Кошка, отдыхающая на поле, продолжает следить
+    // (если не прижата коробкой после финального прыжка).
     function arrive() {
         state = 'arrived';
+        arriveT = 0;
         mouse.position.z = PATH_END_Z;
         mouse.position.y = 0;
-        mouse.rotation.y = Math.atan2(CHEESE_X - mouse.position.x, CHEESE_Z - mouse.position.z);
         clearObstacle();
+        // Точка остановки: WIN_APPROACH метров от центра сыра со стороны,
+        // с которой подошла мышка (направление от сыра к мышке)
+        const dx = mouse.position.x - CHEESE_X;
+        const dz = mouse.position.z - CHEESE_Z;
+        const d = Math.hypot(dx, dz) || 1;
+        winFrom = { x: mouse.position.x, z: mouse.position.z };
+        winTo = {
+            x: CHEESE_X + (dx / d) * WIN_APPROACH,
+            z: CHEESE_Z + (dz / d) * WIN_APPROACH,
+        };
+        playWin(); // побольный джингл: мышка пережила все испытания
+    }
+
+    // Победная последовательность: подход к сыру (прыжками, мордой к сыру),
+    // затем побольные прыжки на месте; через WIN_DELAY — экран победы.
+    function updateWinSequence(dt) {
+        arriveT += dt;
+        if (arriveT <= WIN_WALK_TIME) {
+            const k = Math.min(arriveT / WIN_WALK_TIME, 1);
+            const s = k * k * (3 - 2 * k); // smoothstep
+            mouse.position.x = winFrom.x + (winTo.x - winFrom.x) * s;
+            mouse.position.z = winFrom.z + (winTo.z - winFrom.z) * s;
+            // те же два подскока в секунду, что и на бегу
+            mouse.position.y = Math.abs(Math.sin(arriveT * Math.PI * 4)) * HOP_AMP;
+            // морда — в сторону сыра (она же направление движения)
+            mouse.rotation.y = Math.atan2(winTo.x - mouse.position.x, winTo.z - mouse.position.z);
+            return;
+        }
+        // побольные прыжки на месте у сыра, морда в сыре
+        mouse.position.x = winTo.x;
+        mouse.position.z = winTo.z;
+        const t = arriveT - WIN_WALK_TIME;
+        mouse.position.y = Math.abs(Math.sin(t * Math.PI * 4)) * HOP_AMP * 1.4;
+        mouse.rotation.y = Math.atan2(CHEESE_X - mouse.position.x, CHEESE_Z - mouse.position.z);
+        if (arriveT >= WIN_DELAY) showResult('win');
     }
 
     // --- Публичный API ---
@@ -821,6 +880,9 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         spots = OBSTACLE_SPOTS.map((s) => s + (Math.random() * 2 - 1) * SPOT_JITTER);
         caughtKind = null;
         caughtT = 0;
+        arriveT = 0;        // победная последовательность сброшена
+        winFrom = null;
+        winTo = null;
 
         mouse.visible = true;
         mouse.scale.setScalar(1);
@@ -873,8 +935,12 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             return;
         }
 
-        if (state === 'arrived' && catOnField && !catPinned) {
-            catTrackMouse(dt);
+        if (state === 'arrived') {
+            // победная последовательность: подход к сыру и экран победы;
+            // кошка, отдыхающая на поле, продолжает следить (если свободна)
+            if (catOnField && !catPinned) catTrackMouse(dt);
+            updateWinSequence(dt);
+            return;
         }
     }
 
