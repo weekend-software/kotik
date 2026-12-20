@@ -337,13 +337,17 @@
             to { transform: scale(1); opacity: 1; }
         }
 
-        #result-title {
+        /* Заголовок, текст и кнопки — общие для экранов результата кошки и
+           мышки; эталон оформления — режим кошки */
+        #result-title,
+        #mouse-result-title {
             color: #f5e9d3;
             font-size: clamp(30px, 5vw, 50px);
             text-shadow: 0 3px 14px rgba(0, 0, 0, 0.85);
         }
 
-        #result-text {
+        #result-text,
+        #mouse-result-text {
             color: #fff6e6;
             font-size: clamp(14px, 2vw, 18px);
             max-width: 520px;
@@ -369,13 +373,15 @@
         .result-buttons button:hover { transform: translateY(-2px); filter: brightness(1.08); }
         .result-buttons button:active { transform: translateY(0); }
 
-        #btn-replay {
+        #btn-replay,
+        #btn-mouse-replay {
             background: linear-gradient(160deg, #f0a35e, #d97f32);
             color: #1c1508;
             border: none;
         }
 
-        #btn-menu2 {
+        #btn-menu2,
+        #btn-mouse-menu {
             background: rgba(245, 233, 211, 0.12);
             color: #f5e9d3;
             border: 1px solid rgba(245, 233, 211, 0.45);
