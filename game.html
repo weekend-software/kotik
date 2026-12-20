@@ -212,11 +212,21 @@
             text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
         }
 
-        /* ---- HUD режима мышки (шаг 1: только кнопка выхода) ---- */
+        /* ---- HUD режима мышки ---- */
         #screen-mouse {
             justify-content: flex-end;
             align-items: flex-start;
             padding: 18px;
+        }
+
+        /* Легенда управления режима мышки — тот же стиль, что #lanes-hud у кошки */
+        #mouse-lanes-hud {
+            position: absolute;
+            bottom: 22px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 34px;
         }
 
         #btn-mouse-back {
@@ -234,14 +244,16 @@
         #btn-mouse-back:hover { background: rgba(245, 233, 211, 0.25); transform: translateY(-2px); }
         #btn-mouse-back:active { transform: translateY(0); }
 
-        /* ---- Экран результата ---- */
-        #screen-result {
+        /* ---- Экран результата (кошка и мышка — один стиль) ---- */
+        #screen-result,
+        #screen-mouse-result {
             justify-content: center;
             background: rgba(5, 7, 12, 0.55);
         }
 
-        /* Цветной блок-фон: зелёный при победе, красный при проигрыше */
-        #result-panel {
+        /* Цветной блок-фон: зелёный при победе, красный при проигрыше.
+           Класс общий у экранов результата кошки и мышки */
+        .result-panel {
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -254,12 +266,12 @@
             animation: result-pop 0.25s ease-out;
         }
 
-        #result-panel.win {
+        .result-panel.win {
             background: linear-gradient(165deg, #35a04a, #1d6b31);
             border: 1px solid rgba(255, 255, 255, 0.25);
         }
 
-        #result-panel.lose {
+        .result-panel.lose {
             background: linear-gradient(165deg, #c0453c, #8c221b);
             border: 1px solid rgba(255, 255, 255, 0.25);
         }
@@ -356,10 +368,31 @@
 
     <div id="screen-mouse" class="screen hidden">
         <button id="btn-mouse-back">← В меню</button>
+        <div id="mouse-lanes-hud">
+            <div class="lane-key" data-shift="1">
+                <span class="key">A</span>
+                <span class="lane-label">шаг влево</span>
+            </div>
+            <div class="lane-key" data-shift="-1">
+                <span class="key">D</span>
+                <span class="lane-label">шаг вправо</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="screen-mouse-result" class="screen hidden">
+        <div id="mouse-result-panel" class="result-panel lose">
+            <h1 id="mouse-result-title"></h1>
+            <p id="mouse-result-text"></p>
+            <div class="result-buttons">
+                <button id="btn-mouse-replay">↻ Играть ещё раз</button>
+                <button id="btn-mouse-menu">← В меню</button>
+            </div>
+        </div>
     </div>
 
     <div id="screen-result" class="screen hidden">
-        <div id="result-panel">
+        <div id="result-panel" class="result-panel">
             <h1 id="result-title"></h1>
             <p id="result-text"></p>
             <div class="result-buttons">

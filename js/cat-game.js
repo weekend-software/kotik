@@ -130,7 +130,7 @@ export function createCatMode({ scene, cat, decorMice }) {
         state = 'over';
         clearMice();
         screenGame.classList.add('hidden');
-        resultPanel.className = win ? 'win' : 'lose'; // зелёный блок при победе, красный при проигрыше
+        resultPanel.className = win ? 'result-panel win' : 'result-panel lose'; // зелёный блок при победе, красный при проигрыше
         resultTitle.textContent = win ? 'Сыр спасён!' : 'Сыр съеден!';
         resultText.textContent = win
             ? `Время вышло — ни одна мышка не добралась до сыра. Съедено мышек: ${eaten}.`
@@ -298,6 +298,7 @@ export function createCatMode({ scene, cat, decorMice }) {
         spawnTimer = 0; // первая мышка выбегает сразу после отсчёта
         laneChangeProb = 0.5; // новая игра — накопительная вероятность с начала
         clearMice();
+        cat.group.visible = true; // на случай, если кошку скрыл режим мышки
 
         scoreEl.textContent = '🐭 × 0';
         setActiveLane(catLane);

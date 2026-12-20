@@ -9,6 +9,10 @@ import { initAudio, playClick } from './audio.js';
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a0c12);
 
+// Коробки у старта: в режиме мышки перекрывают видимость — прячутся на забег
+const boxes = createBoxes();
+scene.add(boxes);
+
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 50);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -23,7 +27,6 @@ document.body.appendChild(renderer.domElement);
 // --- Сборка сцены ---
 scene.add(createLights());
 scene.add(createAttic());
-scene.add(createBoxes());
 scene.add(createWallDecor());
 
 const cat = createCat();
@@ -79,7 +82,7 @@ const PLACEHOLDER_TEXT = {
 
 // --- Режимы игры ---
 const game = createCatMode({ scene, cat, decorMice: mice });
-const mouseGame = createMouseMode({ scene, cat, decorMice: mice });
+const mouseGame = createMouseMode({ scene, cat, decorMice: mice, boxes });
 
 function showMenu() {
     screenMenu.classList.remove('hidden');
@@ -124,6 +127,11 @@ document.getElementById('btn-cat').addEventListener('click', onButton(startCatGa
 document.getElementById('btn-mouse').addEventListener('click', onButton(startMouseGame));
 document.getElementById('btn-back').addEventListener('click', onButton(showMenu));
 document.getElementById('btn-mouse-back').addEventListener('click', onButton(() => {
+    mouseGame.stop();
+    showMenu();
+}));
+document.getElementById('btn-mouse-replay').addEventListener('click', onButton(() => mouseGame.start()));
+document.getElementById('btn-mouse-menu').addEventListener('click', onButton(() => {
     mouseGame.stop();
     showMenu();
 }));

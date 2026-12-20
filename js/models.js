@@ -554,6 +554,39 @@ export function createWallDecor() {
 }
 
 // ---------------------------------------------------------------------------
+// Вещь для препятствия «падение вещи» в режиме мышки: копия одной из вещей
+// чердака (оригиналы остаются на своих местах). kind: 'box' | 'lamp' |
+// 'rack' | 'books'. Падает она не сама — стартовая высота и кувырк задаёт
+// mouse-game.js.
+// ---------------------------------------------------------------------------
+
+function makeSingleBox() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.50, 0.55), lambert(0x8a6a45));
+    body.position.y = 0.25;
+    g.add(body);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.59, 0.04, 0.59), lambert(0x6e5233));
+    lid.position.y = 0.52;
+    g.add(lid);
+    return g;
+}
+
+export function createFallingProp(kind) {
+    let g;
+    if (kind === 'lamp') g = makeFloorLamp();
+    else if (kind === 'rack') g = makeCoatRack();
+    else if (kind === 'books') g = makeBookStack();
+    else g = makeSingleBox();
+    g.traverse((o) => {
+        if (o.isMesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+        }
+    });
+    return g;
+}
+
+// ---------------------------------------------------------------------------
 // Паутина в углу между стеной с окном (x = -4) и стеной мышек (z = -4, там
 // коробки), и паучок на ней. Паутина — «орбитальное» ветвление: радиальные
 // нити от центра к якорям на задней стене, карнизе и скате крыши, плюс
@@ -629,9 +662,48 @@ function buildWebThreads() {
     return pts;
 }
 
+// Плоская паутинка на полу для препятствия «паутина» в режиме мышки:
+// радиальные нити из центра к краям + пару «колец»-спиралей. Лежит в плоскости
+// XZ на y ≈ 0.01; размер задаётся радиусом. Возвращает группу — ставьте её
+// в нужную точку сцены.
+export function createFloorWeb(radius = 0.45) {
+    const g = new THREE.Group();
+    const pts = [];
+    const N = 8;
+    const rot = 0.25; // лёгкий поворот, чтобы паутинки не были одинаково-строгими
+    const anchors = [];
+    for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2 + rot;
+        anchors.push([Math.cos(a) * radius, Math.sin(a) * radius]);
+    }
+    // Радиальные нити от центра
+    for (const [ax, az] of anchors) {
+        pts.push(0, 0, 0, ax, 0, az);
+    }
+    // «Спираль»: три многоугольника-кольца на 45%, 70% и 92% радиуса
+    for (const f of [0.45, 0.70, 0.92]) {
+        for (let i = 0; i < N; i++) {
+            const a = anchors[i];
+            const b = anchors[(i + 1) % N];
+            pts.push(a[0] * f, 0, a[1] * f, b[0] * f, 0, b[1] * f);
+        }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const threads = new THREE.LineSegments(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0xdfe6ee, transparent: true, opacity: 0.6 })
+    );
+    threads.position.y = 0.012;
+    g.add(threads);
+    return g;
+}
+
 // Паучок: брюшко + головогрудь + 8 тонких лап. Модель смотрит вдоль +z
-// (головогрудь впереди), ориентация задаётся в createSpiderWeb.
-function makeSpider() {
+// (головогрудь впереди), ориентация задаётся вызывающей стороной.
+// Экспортируется: кроме угловой паутины, паучок нужен препятствию «паутина»
+// в режиме мышки.
+export function makeSpider() {
     const g = new THREE.Group();
     const bodyMat = lambert(0x171310);
     // Контрастная окраска: тёмный паук почти теряется на фоне чердака,

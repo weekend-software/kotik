@@ -1,21 +1,25 @@
 // Игровая логика режима «Мышка» (TODO «Режим мышки»):
 // после отсчёта «3-2-1-Старт!» одна мышка выбегает из-за коробок с центральной
 // дорожки и бежит к сыру; камера — со стороны мышей (пресет 'mouse' в main.js).
-// Препятствия (прыжок кошки, паутина, падение вещей) и экраны победы/поражения
-// — следующие шаги TODO.
+// По пути встречаются 5 случайных препятствий: прыжок кошки, падение вещи,
+// паутина. Управление: клавиши A/D — относительный сдвиг на ±1 дорожку
+// (с зажимом на краях), чаще раза в LANE_LOCK секунд дорожку не менять.
 //
 // Дорожки и путь те же, что в режиме кошки (cat-game.js): z от -2.8 (коробки)
 // до 3.6 (сыр). Боковое покачивание — визуальное, из общего модуля
 // mouse-wobble.js; на логику режима не влияет.
-import { createMouseModel } from './models.js';
+import * as THREE from 'three';
+import { createMouseModel, createFallingProp, createFloorWeb, makeSpider } from './models.js';
 import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
 import { createCountdown } from './countdown.js';
+import { playClick, playLose } from './audio.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
 const PATH_END_Z = 3.6;            // сыр
 const MOUSE_RUN_TIME = 45;         // общее время прохода пути (TODO «Режим мышки»):
                                    // медленнее режима кошки (3 с)
+const MOUSE_SPEED = (PATH_END_Z - PATH_START_Z) / MOUSE_RUN_TIME; // м/с, ~0.142
 const HOPS = 90;                   // прыжков на весь путь — 2 в секунду:
                                    // интенсивная, быстрая поступь
 const HOP_AMP = 0.03;              // высота подпрыгивания: ниже, чем 0.045 в режиме
@@ -24,60 +28,605 @@ const HOP_AMP = 0.03;              // высота подпрыгивания: �
 const CHEESE_X = -0.5;             // сыр: куда мышка доворачивает мордой
 const CHEESE_Z = 3.72;             // (см. createCheese в models.js)
 
-export function createMouseMode({ scene, cat, decorMice }) {
+// --- Управление ---
+const LANE_LOCK = 0.3;             // минимальный интервал между сменами дорожек, с
+                                   // (требование из feedback к TODO)
+const LANE_SLIDE_TIME = 0.2;       // длительность плавного переезда на соседнюю дорожку
+
+// --- Препятствия ---
+const OBSTACLE_COUNT = 5;          // препятствий за одну попытку
+// Точки срабатывания как доля пути (с малым джиттером). Интервал ~7 секунд:
+// каждое препятствие разруливается за ~5 с после срабатывания, наложений нет.
+const OBSTACLE_SPOTS = [0.08, 0.24, 0.40, 0.56, 0.72];
+const SPOT_JITTER = 0.025;
+const HIGHLIGHT_COLOR = 0xe0453a;  // красный для предупреждающих подсветок
+
+// Прыжок кошки: красный круг на дорожке мышки на пути впереди; спустя CAT_FUSE
+// секунд кошка бросается в точку. Не отошли — съела; отошли — кошка остаётся
+// там отдыхать и следить за мышкой (TODO).
+const CAT_FUSE = 3.0;
+const CAT_LEAP_TIME = 0.5;         // длительность полёта кошки
+const CAT_CATCH_RADIUS = 0.5;      // радиус «кошка приземлилась на мышку»
+const CAT_RESOLVE_AHEAD = 0.8;     // мышка прошла точку на столько — препятствие разрулено
+
+// Падение вещи: общий красный прямоугольник на дорожке мышки и одной смежной;
+// вещь падает так, чтобы накрыть обе дорожки: высокая (торшер, вешалка) падает
+// лёжа поперёк дорожек, компактная (коробка, книги) — по две, на каждую дорожку.
+// Попали под удар — проигрыш.
+const FALL_FUSE = 3.0;             // предупреждение до падения
+const FALL_LEN = 1.0;              // длина прямоугольника вдоль z
+const FALL_HALF_W = 0.95;          // полуширина зоны опасности: уже визуального
+                                   // прямоугольника (1.2), с запасом на покачивание,
+                                   // чтобы мышка на соседней дорожке не задела край
+const FALL_HEIGHT = 3.1;           // высота старта вещи (под коньком чердака)
+const FALL_TIME = 0.35;            // длительность падения вещи
+const PROP_KINDS = ['box', 'lamp', 'rack', 'books'];
+
+// Паутина: красные круги на дорожке мышки и на одной случайной другой; два паука
+// одновременно спускаются по ниткам, плетут паутину на обоих кругах и убираются.
+// В паутине — проигрыш.
+const WEB_FUSE = 1.5;              // предупреждение до спуска пауков
+const WEB_DESCENT = 0.7;           // длительность спуска паука по нитке
+const WEB_RADIUS = 0.45;           // радиус паутины = радиус опасной зоны
+const WEB_AHEAD = 0.7;             // на сколько метров впереди мышки ставятся круги
+const WEB_SPIN_TIME = 0.3;         // «сплетение» паутины (появление с ростом)
+const WEB_ASCENT = 0.7;            // подъём паука по нитке после работы
+const WEB_THREAD_TOP = 3.1;        // верх нитки, по которой спускается паук
+const WEB_TIMEOUT = 14;            // запасной таймер очистки препятствия
+
+const CAUGHT_DELAY = 0.9;          // пауза от поимки до экрана результата
+const CAUGHT_FLIP = 0.4;           // длительность переворота мышки на спину
+
+const LOSE_TEXT = {
+    cat: ['Кошка поймала мышку!',
+          'Мышка не успела покинуть дорожку — кошачий прыжок оказался точен.'],
+    fall: ['Мышку придавило!',
+          'Вещь упала ровно на дорожку мышки — из красного прямоугольника не успели уйти.'],
+    web: ['Мышка запуталась в паутине!',
+          'Паук сплёл паутину прямо на дорожке — мышка в ней застряла.'],
+};
+
+export function createMouseMode({ scene, cat, decorMice, boxes }) {
     // --- DOM ---
     const screenMouse = document.getElementById('screen-mouse');
+    const mouseResult = document.getElementById('screen-mouse-result');
+    const mouseResultPanel = document.getElementById('mouse-result-panel');
+    const mouseResultTitle = document.getElementById('mouse-result-title');
+    const mouseResultText = document.getElementById('mouse-result-text');
+    const countdownEl = document.getElementById('countdown');
 
-    // --- Мышка-герой: одна модель на весь режим ---
+    // --- Объекты сцены режима ---
     const mouse = createMouseModel();
     mouse.visible = false;
     scene.add(mouse);
 
+    // Корень всех визуальных препятствий (круги, прямоугольник, вещь, паутина,
+    // паук, нитки) — удобно убирать целиком при сбросе.
+    const obstacleRoot = new THREE.Group();
+    scene.add(obstacleRoot);
+
+    // Корень сваленных вещей: упавшие вещи не исчезают, а лежат до конца попытки
+    const propsRoot = new THREE.Group();
+    scene.add(propsRoot);
+
     // --- Состояние ---
-    let state = 'idle';       // idle | countdown | running | arrived
-    let lane = 1;             // дорожка мышки (старт — центральная)
-    let progress = 0;
-    let baseX = 0;
+    let state = 'idle';        // idle | countdown | running | caught | arrived | over
+    let clockT = 0;            // игровое время забега (для кулдауна и пульсаций)
+    let lane = 1;              // логическая дорожка мышки (старт — центральная)
+    let progress = 0;          // доля пути 0..1
+    let baseX = LANES[1];      // x-цент дорожки без покачивания
     let wobble = createWobble();
+    let slideT = -1;           // >= 0, пока идёт переезд на соседнюю дорожку
+    let slideFrom = 0;
+    let slideTo = 0;
+    let lastLaneChange = -10;  // время последней успешной смены дорожки
+
+    let obstacle = null;       // активное препятствие (см. spawnObstacle)
+    let obstacleCount = 0;     // сколько препятствий уже сработало
+    let nextSpot = 0;          // индекс следующей точки срабатывания
+    let spots = [];            // точки срабатывания с джиттером (на каждый забег)
+    let lastKind = null;       // предыдущий вид препятствия (не повторять подряд)
+    let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
+
+    let caughtKind = null;     // чем поймали: 'cat' | 'fall' | 'web'
+    let caughtT = 0;
 
     // Отсчёт старта (общий модуль, как в режиме кошки)
-    const countdownEl = document.getElementById('countdown');
     const countdown = createCountdown(countdownEl, () => {
         state = 'running';
     });
 
-    function start() {
-        lane = 1; // дорожка старта — центральная
-        progress = 0;
-        baseX = LANES[lane];
-        wobble = createWobble();
-
-        mouse.visible = true;
-        mouse.scale.setScalar(1);
-        mouse.position.set(baseX, 0, PATH_START_Z);
-        mouse.rotation.set(0, 0, 0); // модель смотрит в +z (к сыру)
-
-        // Убрать «шум»: декоративные мышки бегают дугами у самых коробок и
-        // путались бы с героем; кошки пока нет — она станет препятствием
-        // (прыжок) в одном из следующих шагов TODO.
-        if (decorMice) decorMice.group.visible = false;
-        cat.group.visible = false;
-
-        screenMouse.classList.remove('hidden');
-        state = 'countdown';
-        countdown.start();
+    // --- Управление: A/D — относительный сдвиг на ±1 дорожку ---
+    function tryShift(dir) {
+        if (state !== 'running' && state !== 'countdown') return;
+        if (clockT - lastLaneChange < LANE_LOCK) return; // чаще раза в 0.3 с — нельзя
+        const target = lane + dir;
+        if (target < 0 || target > 2) return; // край дорожки — не двинемся
+        slideFrom = baseX;
+        slideTo = LANES[target];
+        slideT = 0;
+        lane = target;
+        lastLaneChange = clockT;
+        playClick();
     }
 
-    function update(dt) {
-        if (state === 'countdown') {
-            countdown.update(dt); // мышка уже видна на старте, но ждёт
+    function onKey(e) {
+        if (e.repeat) return;
+        // Камера режима мышки смотрит со стороны коробок (с -z на +z): мировой +x
+        // на экране СЛЕВА. Поэтому A («влево») — это дорожка +1, D («вправо») — -1.
+        if (e.code === 'KeyA') tryShift(1);
+        else if (e.code === 'KeyD') tryShift(-1);
+    }
+    window.addEventListener('keydown', onKey);
+
+    // Кнопки легенды A/D (тот же стиль, что у дорожек в режиме кошки):
+    // клик = нажатие клавиши
+    const mouseLaneEls = Array.from(document.querySelectorAll('#mouse-lanes-hud .lane-key'));
+    mouseLaneEls.forEach((el) => {
+        el.addEventListener('click', () => tryShift(Number(el.dataset.shift)));
+    });
+
+    // --- Вспомогательные: подсветки и очистка ---
+    function disposeObject(obj) {
+        obj.traverse((o) => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material) {
+                const mats = Array.isArray(o.material) ? o.material : [o.material];
+                for (const m of mats) m.dispose();
+            }
+        });
+    }
+
+    // Красный круг-подсветка (лежит на полу, «дышит» в updateObstacle)
+    function makeHighlightCircle(radius) {
+        const mesh = new THREE.Mesh(
+            new THREE.CircleGeometry(radius, 32),
+            new THREE.MeshBasicMaterial({
+                color: HIGHLIGHT_COLOR, transparent: true, opacity: 0.4, depthWrite: false,
+            })
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = 0.015;
+        return mesh;
+    }
+
+    // Красный прямоугольник-подсветка (падение вещи: две смежные дорожки)
+    function makeHighlightRect(width, length) {
+        const mesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(width, length),
+            new THREE.MeshBasicMaterial({
+                color: HIGHLIGHT_COLOR, transparent: true, opacity: 0.35, depthWrite: false,
+            })
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = 0.013;
+        return mesh;
+    }
+
+    // Нитка, по которой паук спускается/забирается
+    function makeThread(x, z) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(
+            [x, WEB_THREAD_TOP, z, x, 0, z], 3));
+        const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+            color: 0xdfe6ee, transparent: true, opacity: 0.5,
+        }));
+        return line;
+    }
+
+    // Полная очистка активного препятствия и «отдыхающей» кошки
+    function clearObstacle() {
+        if (obstacle) {
+            for (const obj of obstacle.visuals) {
+                obstacleRoot.remove(obj);
+                disposeObject(obj);
+            }
+            obstacle = null;
+        }
+        // кошка: на случай незавершённой анимации приземления — обычный масштаб
+        cat.group.scale.setScalar(0.9);
+        cat.group.position.y = 0;
+    }
+
+    // Убрать все сваленные вещи (новый забег / выход в меню)
+    function clearProps() {
+        for (const p of [...propsRoot.children]) {
+            propsRoot.remove(p);
+            disposeObject(p);
+        }
+    }
+
+    // Экран результата (пока только проигрыш; победа — следующий пункт TODO)
+    function showResult(kind) {
+        state = 'over';
+        const [title, text] = LOSE_TEXT[kind];
+        mouseResultPanel.className = 'result-panel lose';
+        mouseResultTitle.textContent = title;
+        mouseResultText.textContent = text;
+        screenMouse.classList.add('hidden');
+        mouseResult.classList.remove('hidden');
+    }
+
+    function caught(kind) {
+        if (state !== 'running') return;
+        caughtKind = kind;
+        caughtT = 0;
+        state = 'caught';
+        playLose();
+    }
+
+    // --- Препятствия: порождение ---
+    function pickKind() {
+        let kind = ['cat', 'fall', 'web'][(Math.random() * 3) | 0];
+        if (kind === lastKind) { // одно препятствие подряд не повторяется
+            kind = ['cat', 'fall', 'web'][(Math.random() * 3) | 0];
+        }
+        lastKind = kind;
+        return kind;
+    }
+
+    function spawnObstacle() {
+        const kind = pickKind();
+        const mz = mouse.position.z;
+        if (kind === 'cat') {
+            // Круг — в точке, где мышка окажется через CAT_FUSE секунд
+            const circle = makeHighlightCircle(CAT_CATCH_RADIUS);
+            const target = { x: LANES[lane], z: mz + MOUSE_SPEED * CAT_FUSE };
+            circle.position.set(target.x, 0.015, target.z);
+            obstacleRoot.add(circle);
+            // Если кошка уже отдыхает на поле (видна) — прыгает оттуда;
+            // иначе взлетит из-за кадра (из-за спины камеры), в фазе leap.
+            const onScreen = catOnField && cat.group.visible;
+            obstacle = {
+                kind, phase: 'fuse', t: 0, tTotal: 0, target,
+                from: onScreen ? { x: cat.group.position.x, z: cat.group.position.z } : null,
+                visuals: [circle], circle, leapH: 0, leapTime: CAT_LEAP_TIME, landSquash: -1,
+            };
+        } else if (kind === 'fall') {
+            // Прямоугольник: дорожка мышки + одна смежная (для крайней дорожки
+            // смежная единственная — она и выпадает)
+            const adj = lane === 1 ? [0, 2] : [1];
+            const other = adj[(Math.random() * adj.length) | 0];
+            const a = Math.min(lane, other);
+            const b = Math.max(lane, other);
+            const cx = (LANES[a] + LANES[b]) / 2;
+            const cz = mz + MOUSE_SPEED * FALL_FUSE;
+            const rect = makeHighlightRect(LANES[b] - LANES[a] + 1.2, FALL_LEN);
+            rect.position.set(cx, 0.013, cz);
+            obstacleRoot.add(rect);
+            obstacle = {
+                kind, phase: 'fuse', t: 0, tTotal: 0, cx, cz, lanes: [a, b],
+                visuals: [rect], rect, props: [], horizontal: false,
+            };
+        } else {
+            // Паутина: круги на дорожке мышки и на одной смежной случайной
+            const adj = lane === 1 ? [0, 2] : [1];
+            const other = adj[(Math.random() * adj.length) | 0];
+            const wz = mz + WEB_AHEAD;
+            const w1 = { x: LANES[lane], z: wz };
+            const w2 = { x: LANES[other], z: wz };
+            const c1 = makeHighlightCircle(WEB_RADIUS);
+            c1.position.set(w1.x, 0.015, w1.z);
+            const c2 = makeHighlightCircle(WEB_RADIUS);
+            c2.position.set(w2.x, 0.015, w2.z);
+            obstacleRoot.add(c1, c2);
+            obstacle = {
+                kind, phase: 'fuse', t: 0, tTotal: 0, w1, w2, spun: [false, false],
+                visuals: [c1, c2], circles: [c1, c2],
+                spiders: null, webs: [null, null],
+            };
+        }
+        obstacleCount += 1;
+    }
+
+    // Кошка «смотрит» на точку (модель смотрит вдоль -z)
+    function catFace(tx, tz) {
+        const desired = Math.atan2(-(tx - cat.group.position.x), -(tz - cat.group.position.z));
+        cat.group.rotation.y = desired;
+    }
+
+    // Плавный поворот кошки к мышке (следит, пока отдыхает)
+    function catTrackMouse(dt) {
+        const desired = Math.atan2(
+            -(mouse.position.x - cat.group.position.x),
+            -(mouse.position.z - cat.group.position.z));
+        let diff = desired - cat.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        cat.group.rotation.y += diff * Math.min(1, dt * 5);
+    }
+
+    // --- Препятствия: обновление ---
+    function pulseHighlight(mesh, base) {
+        mesh.material.opacity = base + 0.15 * Math.sin(clockT * 7);
+        const s = 1 + 0.05 * Math.sin(clockT * 7);
+        mesh.scale.set(s, s, 1);
+    }
+
+    function updateObstacle(dt) {
+        if (!obstacle) return;
+        obstacle.t += dt;
+        obstacle.tTotal += dt;
+        if (obstacle.kind === 'cat') updateCatObstacle(dt);
+        else if (obstacle.kind === 'fall') updateFallObstacle(dt);
+        else updateWebObstacle(dt);
+    }
+
+    // Прыжок кошки: fuse (круг + выжидание) -> leap (полёт) -> landed (отдых)
+    function updateCatObstacle(dt) {
+        const o = obstacle;
+        if (o.phase === 'fuse') {
+            pulseHighlight(o.circle, 0.4);
+            if (o.from) {
+                // кошка уже на поле: смотрит на круг и приседает перед броском
+                catFace(o.target.x, o.target.z);
+                const crouch = THREE.MathUtils.clamp((o.t - (CAT_FUSE - 0.6)) / 0.6, 0, 1);
+                cat.group.position.y = -0.05 * crouch * crouch;
+            }
+            if (o.t >= CAT_FUSE) {
+                o.phase = 'leap';
+                o.t = 0;
+                if (!o.from) {
+                    // взлёт из-за кадра: из-за спины камеры, по дорожке мышки
+                    o.from = { x: o.target.x, z: PATH_START_Z - 1.5 };
+                    cat.group.visible = true;
+                    catOnField = true;
+                }
+                cat.group.position.set(o.from.x, 0, o.from.z);
+                const dx = o.target.x - o.from.x;
+                const dz = o.target.z - o.from.z;
+                const dist = Math.hypot(dx, dz);
+                o.leapH = Math.min(0.5 + dist * 0.09, 1.2); // дуга выше при далёком прыжке
+                o.leapTime = THREE.MathUtils.clamp(dist * 0.11, 0.45, 0.9);
+                o.leapDir = Math.atan2(-dx, -dz);            // модель смотрит вдоль -z
+            }
             return;
         }
-        if (state !== 'running') return;
+        if (o.phase === 'leap') {
+            const k = Math.min(o.t / o.leapTime, 1);
+            cat.group.position.x = o.from.x + (o.target.x - o.from.x) * k;
+            cat.group.position.z = o.from.z + (o.target.z - o.from.z) * k;
+            cat.group.position.y = 4 * o.leapH * k * (1 - k); // парабола
+            cat.group.rotation.y = o.leapDir;
+            if (k >= 1) {
+                // приземление
+                cat.group.position.set(o.target.x, 0, o.target.z);
+                obstacleRoot.remove(o.circle);
+                o.landSquash = 0.25;
+                o.phase = 'landed';
+                o.t = 0;
+                // мышка не успела уйти — кошка приземлилась прямо на неё
+                const d = Math.hypot(mouse.position.x - o.target.x, mouse.position.z - o.target.z);
+                if (d < CAT_CATCH_RADIUS) caught('cat');
+            }
+            return;
+        }
+        // landed: кошка отдыхает на месте и следит за мышкой
+        if (o.landSquash >= 0) {
+            o.landSquash -= dt;
+            const p = THREE.MathUtils.clamp(1 - o.landSquash / 0.25, 0, 1);
+            const s = Math.sin(Math.PI * p); // 0 -> 1 -> 0
+            cat.group.scale.set(0.9 * (1 + 0.1 * s), 0.9 * (1 - 0.18 * s), 0.9 * (1 + 0.1 * s));
+            if (o.landSquash < 0) cat.group.scale.setScalar(0.9);
+        }
+        // мышка прошла точку приземления — кошка осталась отдыхать, препятствие позади
+        if (mouse.position.z > o.target.z + CAT_RESOLVE_AHEAD) {
+            clearObstacle(); // кошка остаётся на поле (catOnField) до конца забега
+        }
+    }
+
+    // Падение вещи: fuse (прямоугольник) -> falling -> lingering.
+    // Упавшая вещь не исчезает: пока мышка не прошла зону, она переносится
+    // в propsRoot и лежит там до конца попытки.
+    function updateFallObstacle(dt) {
+        const o = obstacle;
+        if (o.phase === 'fuse') {
+            pulseHighlight(o.rect, 0.35);
+            if (o.t >= FALL_FUSE) {
+                o.phase = 'falling';
+                o.t = 0;
+                const kind = PROP_KINDS[(Math.random() * PROP_KINDS.length) | 0];
+                if (kind === 'lamp' || kind === 'rack') {
+                    // высокая вещь (торшер / вешалка): падает лёжа поперёк обеих дорожек
+                    o.horizontal = true;
+                    const prop = createFallingProp(kind);
+                    // после поворота rotation.z = π/2 высота вещи (size.y) ложится
+                    // вдоль x от начала координат — смещаем на половину, чтобы
+                    // упавшая вещь центрировалась по прямоугольнику
+                    const size = new THREE.Box3().setFromObject(prop).getSize(new THREE.Vector3());
+                    prop.rotation.z = Math.PI / 2;
+                    prop.position.set(o.cx + size.y / 2, FALL_HEIGHT, o.cz);
+                    obstacleRoot.add(prop);
+                    o.visuals.push(prop);
+                    o.props = [prop];
+                } else {
+                    // компактная вещь (коробка / книги): падают две — на каждую дорожку
+                    o.horizontal = false;
+                    o.props = o.lanes.map((l) => {
+                        const prop = createFallingProp(kind);
+                        prop.position.set(LANES[l], FALL_HEIGHT, o.cz);
+                        prop.rotation.x = 0.12;
+                        prop.rotation.z = 0.08;
+                        obstacleRoot.add(prop);
+                        o.visuals.push(prop);
+                        return prop;
+                    });
+                }
+            }
+            return;
+        }
+        if (o.phase === 'falling') {
+            const k = Math.min(o.t / FALL_TIME, 1);
+            const y = FALL_HEIGHT * (1 - k * k); // ускорение к земле
+            for (const p of o.props) {
+                p.position.y = y;
+                if (o.horizontal) p.rotation.z = Math.PI / 2 + 0.06 * Math.sin(o.t * 10);
+                else p.rotation.z = 0.08 + 0.1 * Math.sin(o.t * 12); // кувыркание по пути
+            }
+            pulseHighlight(o.rect, 0.35);
+            if (k >= 1) {
+                for (const p of o.props) {
+                    p.position.y = 0;
+                    p.rotation.set(0, 0, o.horizontal ? Math.PI / 2 : 0);
+                }
+                o.phase = 'lingering';
+                o.t = 0;
+            }
+            return;
+        }
+        // lingering: вещь лежит на земле — опасность, пока мышка не прошла зону
+        pulseHighlight(o.rect, 0.35);
+        if (Math.abs(mouse.position.x - o.cx) < FALL_HALF_W &&
+            Math.abs(mouse.position.z - o.cz) < FALL_LEN / 2) {
+            caught('fall');
+            return;
+        }
+        // мышка прошла зону: вещь остаётся лежать до конца попытки — переносим
+        // её из obstacleRoot в propsRoot, чтобы очистка препятствия её не тронула
+        if (mouse.position.z > o.cz + FALL_LEN / 2 + 0.25) {
+            for (const p of o.props) {
+                obstacleRoot.remove(p);
+                propsRoot.add(p);
+                const vi = o.visuals.indexOf(p);
+                if (vi >= 0) o.visuals.splice(vi, 1);
+            }
+            clearObstacle();
+        }
+    }
+
+    // --- Паутина: фазы ---
+    // fuse (два круга) -> descend (ДВА паука одновременно спускаются по ниткам)
+    // -> spin (оба паука одновременно плетут паутину) -> ascend (пауки убираются
+    // по своим ниткам) -> linger (паутина — опасность, пока мышка не прошла)
+    function wiggleSpiderLegs(legs, speed) {
+        for (const { leg, baseX, phase } of legs) {
+            leg.rotation.x = baseX + 0.18 * Math.sin(clockT * speed + phase);
+        }
+    }
+
+    // Паук со своей ниткой на своём круге
+    function makeSpiderAt(x, z) {
+        const o = obstacle;
+        const spider = makeSpider();
+        spider.group.position.set(x, WEB_THREAD_TOP - 0.05, z);
+        obstacleRoot.add(spider.group);
+        o.visuals.push(spider.group);
+        const thread = makeThread(x, z);
+        obstacleRoot.add(thread);
+        o.visuals.push(thread);
+        return { spider: spider.group, legs: spider.legs, thread };
+    }
+
+    function updateWebObstacle(dt) {
+        const o = obstacle;
+        // круги «дышат», пока видны
+        for (let i = 0; i < 2; i++) {
+            if (o.circles[i].visible) pulseHighlight(o.circles[i], 0.4);
+        }
+        if (o.phase === 'fuse') {
+            if (o.t >= WEB_FUSE) {
+                o.phase = 'descend';
+                o.t = 0;
+                // по одному пауку на каждый круг — одновременно
+                o.spiders = [makeSpiderAt(o.w1.x, o.w1.z), makeSpiderAt(o.w2.x, o.w2.z)];
+            }
+            return;
+        }
+        if (o.phase === 'descend') {
+            const k = Math.min(o.t / WEB_DESCENT, 1);
+            for (const s of o.spiders) {
+                s.spider.position.y = (WEB_THREAD_TOP - 0.05) * (1 - k) + 0.06 * k;
+                wiggleSpiderLegs(s.legs, 10);
+                // паук «смотрит» на мышку, пока спускается
+                s.spider.rotation.y = Math.atan2(
+                    mouse.position.x - s.spider.position.x,
+                    mouse.position.z - s.spider.position.z);
+            }
+            if (k >= 1) {
+                for (const s of o.spiders) s.spider.position.y = 0.06;
+                o.phase = 'spin';
+                o.t = 0;
+            }
+            return;
+        }
+        if (o.phase === 'spin') {
+            // обе паутины сплетаются одновременно
+            const k = Math.min(o.t / WEB_SPIN_TIME, 1);
+            for (let i = 0; i < 2; i++) {
+                if (!o.webs[i]) {
+                    const w = i === 0 ? o.w1 : o.w2;
+                    const web = createFloorWeb(WEB_RADIUS);
+                    web.position.set(w.x, 0, w.z);
+                    obstacleRoot.add(web);
+                    o.visuals.push(web);
+                    o.webs[i] = web;
+                }
+                o.webs[i].scale.setScalar(Math.max(0.001, k));
+            }
+            if (k >= 1) {
+                o.spun = [true, true];
+                for (const c of o.circles) c.visible = false; // круги больше не нужны
+                o.phase = 'ascend';
+                o.t = 0;
+            }
+            return;
+        }
+        if (o.phase === 'ascend') {
+            const k = Math.min(o.t / WEB_ASCENT, 1);
+            for (const s of o.spiders) {
+                s.spider.position.y = 0.06 + (WEB_THREAD_TOP - 0.05 - 0.06) * k;
+                wiggleSpiderLegs(s.legs, 10);
+            }
+            if (k >= 1) {
+                for (const s of o.spiders) {
+                    obstacleRoot.remove(s.spider);
+                    obstacleRoot.remove(s.thread);
+                }
+                o.phase = 'linger';
+                o.t = 0;
+            }
+            return;
+        }
+        // linger: паутина на земле — опасность, пока мышка не прошла
+        for (let i = 0; i < 2; i++) {
+            if (!o.spun[i]) continue;
+            const w = i === 0 ? o.w1 : o.w2;
+            if (Math.hypot(mouse.position.x - w.x, mouse.position.z - w.z) < WEB_RADIUS) {
+                caught('web');
+                return;
+            }
+        }
+        // мышка прошла паутину (или запасной таймер) — убираем: она уже позади
+        if (mouse.position.z > Math.max(o.w1.z, o.w2.z) + WEB_RADIUS + 0.3 ||
+            o.tTotal > WEB_TIMEOUT) {
+            clearObstacle();
+        }
+    }
+
+    // --- Бег мышки ---
+    function updateSlide(dt) {
+        if (slideT < 0) return;
+        slideT += dt;
+        const k = Math.min(slideT / LANE_SLIDE_TIME, 1);
+        const s = k * k * (3 - 2 * k); // smoothstep
+        baseX = slideFrom + (slideTo - slideFrom) * s;
+        if (k >= 1) slideT = -1;
+    }
+
+    function maybeSpawnObstacle() {
+        if (obstacle || obstacleCount >= OBSTACLE_COUNT) return;
+        if (nextSpot >= spots.length) return;
+        if (progress >= spots[nextSpot]) {
+            nextSpot += 1;
+            spawnObstacle();
+        }
+    }
+
+    function updateRunningMouse(dt) {
+        updateSlide(dt);
 
         progress += dt / MOUSE_RUN_TIME;
         const u = Math.min(progress, 1);
-
         mouse.position.z = PATH_START_Z + (PATH_END_Z - PATH_START_Z) * u;
         // боковое покачивание вдоль дорожки; разворот по касательной к дуге
         mouse.position.x = baseX + wobbleOffset(wobble, u);
@@ -85,22 +634,121 @@ export function createMouseMode({ scene, cat, decorMice }) {
         // подпрыгивание на бегу
         mouse.position.y = Math.abs(Math.sin(u * Math.PI * HOPS)) * HOP_AMP;
 
-        if (progress >= 1) {
-            // Дошла до сыра: остановиться и повернуть к нему мордой.
-            // Экран победы — в одном из следующих шагов TODO.
-            state = 'arrived';
-            mouse.position.y = 0;
-            mouse.rotation.y = Math.atan2(CHEESE_X - mouse.position.x, CHEESE_Z - mouse.position.z);
+        maybeSpawnObstacle();
+        if (obstacle) updateObstacle(dt);
+
+        if (state === 'running' && progress >= 1) arrive();
+    }
+
+    // Мышка дошла до сыра: остановка и разворот к нему. Экран победы —
+    // отдельный пункт TODO; кошка, отдыхающая на поле, продолжает следить.
+    function arrive() {
+        state = 'arrived';
+        mouse.position.z = PATH_END_Z;
+        mouse.position.y = 0;
+        mouse.rotation.y = Math.atan2(CHEESE_X - mouse.position.x, CHEESE_Z - mouse.position.z);
+        clearObstacle();
+    }
+
+    // --- Публичный API ---
+    function start() {
+        clearObstacle();
+        clearProps(); // сваленные вещи прошлого забега
+        // Кошка: на обычное место у сыра и скрыта — выйдет с первым препятствием
+        catOnField = false;
+        cat.group.visible = false;
+        cat.group.position.set(0, 0, 2.0);
+        cat.group.rotation.set(0, 0, 0);
+        cat.group.scale.setScalar(0.9);
+        cat.reset();
+
+        lane = 1; // дорожка старта — центральная
+        progress = 0;
+        clockT = 0;
+        baseX = LANES[lane];
+        wobble = createWobble();
+        slideT = -1;
+        lastLaneChange = -10;
+        obstacleCount = 0;
+        nextSpot = 0;
+        lastKind = null;
+        spots = OBSTACLE_SPOTS.map((s) => s + (Math.random() * 2 - 1) * SPOT_JITTER);
+        caughtKind = null;
+        caughtT = 0;
+
+        mouse.visible = true;
+        mouse.scale.setScalar(1);
+        mouse.position.set(baseX, 0, PATH_START_Z);
+        mouse.rotation.set(0, 0, 0); // модель смотрит в +z (к сыру)
+
+        // Убрать «шум»: декоративные мышки бегают дугами у самых коробок и
+        // путались бы с героем. Коробки на старте перекрывают видимость мышки —
+        // прячем их до выхода в меню.
+        if (decorMice) decorMice.group.visible = false;
+        if (boxes) boxes.visible = false;
+
+        screenMouse.classList.remove('hidden');
+        mouseResult.classList.add('hidden');
+        state = 'countdown';
+        countdown.start();
+    }
+
+    function update(dt) {
+        if (state === 'idle' || state === 'over') return;
+        clockT += dt;
+
+        if (state === 'countdown') {
+            countdown.update(dt);
+            updateSlide(dt); // дорожку можно менять и во время отсчёта
+            mouse.position.x = baseX + wobbleOffset(wobble, 0);
+            return;
+        }
+
+        if (state === 'running') {
+            updateRunningMouse(dt);
+            // кошка следит за мышкой, пока отдыхает; в фазах fuse/leap
+            // направлением управляет сама логика препятствия (catFace / leapDir)
+            const catBusy = obstacle && obstacle.kind === 'cat' &&
+                (obstacle.phase === 'fuse' || obstacle.phase === 'leap');
+            if (catOnField && !catBusy) catTrackMouse(dt);
+            return;
+        }
+
+        if (state === 'caught') {
+            caughtT += dt;
+            // мышка не сжимается и не исчезает: подскок и переворот на спину
+            const k = Math.min(caughtT / CAUGHT_FLIP, 1);
+            const e = k * k * (3 - 2 * k); // smoothstep
+            mouse.rotation.z = Math.PI * e;
+            mouse.position.y = Math.sin(Math.PI * k) * 0.1 + 0.17 * e;
+            if (catOnField) catTrackMouse(dt);
+            if (caughtT >= CAUGHT_DELAY) showResult(caughtKind);
+            return;
+        }
+
+        if (state === 'arrived' && catOnField) {
+            catTrackMouse(dt);
         }
     }
 
     function stop() {
         state = 'idle';
         countdown.stop();
+        clearObstacle();
+        clearProps(); // сваленные вещи убираем вместе с забегом
         mouse.visible = false;
+        mouse.scale.setScalar(1);
         screenMouse.classList.add('hidden');
+        mouseResult.classList.add('hidden');
         if (decorMice) decorMice.group.visible = true;
+        if (boxes) boxes.visible = true;
+        // вернуть кошку на место и в обычную позу (при выходе в меню/перезапуске)
+        catOnField = false;
         cat.group.visible = true;
+        cat.group.position.set(0, 0, 2.0);
+        cat.group.rotation.set(0, 0, 0);
+        cat.group.scale.setScalar(0.9);
+        cat.reset();
     }
 
     return { start, update, stop };
