@@ -5,7 +5,7 @@ import { createCatMode } from './cat-game.js';
 import { createMouseMode } from './mouse-game.js';
 import { initAudio, playClick } from './audio.js';
 import { startMusic } from './music.js';
-import { CAT_VARIANTS } from './cat-variants.js';
+import { CAT_VARIANTS, findCatVariant } from './cat-variants.js';
 
 // --- Рендерер / сцена / камера ---
 const scene = new THREE.Scene();
@@ -157,11 +157,25 @@ document.getElementById('btn-mouse').addEventListener('click', onButton(startMou
 // Выбор кошки: чипы генерируются из данных каталога (cat-variants.js).
 // Клик перекрашивает общую модель кошки — её используют оба режима,
 // так что выбранный окрас виден и за кошку, и в погоне режима мышки.
+// Выбор сохраняется в localStorage и восстанавливается при загрузке.
+const CAT_STORAGE_KEY = 'catVariant';
+
+function loadSavedCatId() {
+    try { return localStorage.getItem(CAT_STORAGE_KEY); } catch { return null; }
+}
+function saveCatId(id) {
+    try { localStorage.setItem(CAT_STORAGE_KEY, id); } catch { /* приватный режим — не сохранится */ }
+}
+
+// Сохранённый окрас; неизвестный/пустой id — findCatVariant вернёт кошку по умолчанию
+const savedCat = findCatVariant(loadSavedCatId());
+cat.setVariant(savedCat);
+
 const catPicker = document.getElementById('cat-picker');
 for (const v of CAT_VARIANTS) {
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = 'cat-chip' + (v === CAT_VARIANTS[0] ? ' selected' : '');
+    chip.className = 'cat-chip' + (v === savedCat ? ' selected' : '');
     chip.title = v.desc;
     const swatch = document.createElement('span');
     swatch.className = 'swatch';
@@ -169,6 +183,7 @@ for (const v of CAT_VARIANTS) {
     chip.append(swatch, document.createTextNode(v.name));
     chip.addEventListener('click', onButton(() => {
         cat.setVariant(v);
+        saveCatId(v.id);
         for (const c of catPicker.children) c.classList.toggle('selected', c === chip);
     }));
     catPicker.appendChild(chip);
