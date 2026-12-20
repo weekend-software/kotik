@@ -4,6 +4,9 @@
 // По пути встречаются 5 препятствий в фиксированном порядке (TODO «Режим мышки»):
 // прыжок кошки, падение вещи или паутина, прыжок кошки, другой вариант
 // (вещи/паутина), прыжок кошки — после него на кошку падает коробка.
+// В dev-режиме (?dev в URL, как в режиме кошки) мышка значительно быстрее,
+// а испытаний всего два: «не кошка» (вещи/паутина) и «кошка» (с финальной
+// коробкой).
 // Управление: клавиши A/D — относительный сдвиг на ±1 дорожку
 // (с зажимом на краях), чаще раза в LANE_LOCK секунд дорожку не менять.
 //
@@ -16,14 +19,18 @@ import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
 import { createCountdown } from './countdown.js';
 import { playClick, playLose, playWin, playThud, playCatMeow, playSpiderBuzz } from './audio.js';
 
+// Dev-режим (?dev в URL — так же, как в cat-game.js): быстрый забег и два
+// испытания. В node (симуляции) location нет — dev выключен.
+const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('dev');
+
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
 const PATH_END_Z = 3.6;            // сыр
-const MOUSE_RUN_TIME = 45;         // общее время прохода пути (TODO «Режим мышки»):
-                                   // медленнее режима кошки (3 с)
-const MOUSE_SPEED = (PATH_END_Z - PATH_START_Z) / MOUSE_RUN_TIME; // м/с, ~0.142
-const HOPS = 90;                   // прыжков на весь путь — 2 в секунду:
-                                   // интенсивная, быстрая поступь
+const MOUSE_RUN_TIME = DEV_MODE ? 12 : 45; // общее время прохода пути (TODO «Режим мышки»):
+                                   // медленнее режима кошки (3 с); в dev — значительно быстрее
+const MOUSE_SPEED = (PATH_END_Z - PATH_START_Z) / MOUSE_RUN_TIME; // м/с, ~0.142 (dev ~0.533)
+// Прыжков на весь путь: 2 в секунду в обоих режимах (dev-путь короче в разах)
+const HOPS = DEV_MODE ? 24 : 90;
 const HOP_AMP = 0.03;              // высота подпрыгивания: ниже, чем 0.045 в режиме
                                    // кошки, иначе на медленной поступи мышка
                                    // выглядела бы прыгающей на месте
@@ -36,10 +43,15 @@ const LANE_LOCK = 0.3;             // минимальный интервал м
 const LANE_SLIDE_TIME = 0.2;       // длительность плавного переезда на соседнюю дорожку
 
 // --- Препятствия ---
-const OBSTACLE_COUNT = 5;          // препятствий за одну попытку
+// В dev-режиме испытаний всего два: «не кошка» (вещи/паутина) и «кошка»
+// (последнее — с финальной коробкой)
+const OBSTACLE_COUNT = DEV_MODE ? 2 : 5; // препятствий за одну попытку
 // Точки срабатывания как доля пути (с малым джиттером). Интервал ~7 секунд:
 // каждое препятствие разруливается за ~5 с после срабатывания, наложений нет.
-const OBSTACLE_SPOTS = [0.08, 0.24, 0.40, 0.56, 0.72];
+// Dev-точки разнесены так же: первое испытание успевает разрушиться до второго
+const OBSTACLE_SPOTS = DEV_MODE
+    ? [0.10, 0.50]
+    : [0.08, 0.24, 0.40, 0.56, 0.72];
 const SPOT_JITTER = 0.025;
 const HIGHLIGHT_COLOR = 0xe0453a;  // красный для предупреждающих подсветок
 
@@ -93,8 +105,13 @@ const PROP_KINDS = ['box', 'lamp', 'rack', 'books'];
 const WEB_FUSE = 1.5;              // предупреждение до спуска пауков
 const WEB_DESCENT = 0.7;           // длительность спуска паука по нитке
 const WEB_RADIUS = 0.45;           // радиус паутины = радиус опасной зоны
-const WEB_AHEAD = 0.7;             // на сколько метров впереди мышки ставятся круги
 const WEB_SPIN_TIME = 0.3;         // «сплетение» паутины (появление с ростом)
+// На сколько метров впереди мышки ставятся круги. В dev (быстрая мышка) круги
+// выносятся так, чтобы мышка подошла только после полного сплетения паутины:
+// иначе на высокой скорости она проскакивала бы пустые круги ещё во время fuse
+const WEB_AHEAD = DEV_MODE
+    ? MOUSE_SPEED * (WEB_FUSE + WEB_DESCENT + WEB_SPIN_TIME)
+    : 0.7;
 const WEB_ASCENT = 0.7;            // подъём паука по нитке после работы
 const WEB_THREAD_TOP = 3.1;        // верх нитки, по которой спускается паук
 
@@ -177,16 +194,16 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
     let slideTo = 0;
     let lastLaneChange = -10;  // время последней успешной смены дорожки
 
-    let obstacle = null;       // активное препятствие (см. spawnObstacle)
+    let o-stacle = null;       // активное препятствие (см. spawnObstacle)
     let obstacleCount = 0;     // сколько препятствий уже сработало
-    let nextSpot = 0;          // индекс следующей точки срабатывания
+    let ne-tSpot = 0;          // индекс следующей точки срабатывания
     let spots = [];            // точки срабатывания с джиттером (на каждый забег)
-    let midKind = 'fall';      // вариант для испытаний 2 и 4: 'fall' или 'web',
+    let midK-nd = 'fall';      // вариант для испытаний 2 и 4: 'fall' или 'web',
                                // выбирается при старте забега; 4-е — другой вариант
     let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
     let catPinned = false;     // коробка накрыгла кошку — охотиться она больше не может
-    let catFlee = null;        // {dir, t, box, boxRestY} — кошка убегает за экран с коробкой
-    let camTriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
+я   let catFlee = null;        // {dir, t, box, boxRestY} — кошка убегает за экран с коробкой
+    let c -TriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
                                // null — камера ещё не поехала вперёд
 
     let caughtKind = null;     // чем поймали: 'cat' | 'fall' | 'web'
@@ -327,6 +344,10 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
 
     // --- Препятствия: порождение ---
     function pickKind() {
+        // Dev: всего два испытания — «не кошка» (вещи/паутина, тот же вариант
+        // midKind, что и на испытании 2 обычного режима) и «кошка» (последнее,
+        // с финальной коробкой на кошке)
+        if (DEV_MODE) return obstacleCount === 0 ? midKind : 'cat';
         // Фиксированный порядок испытаний (TODO «Режим мышки»):
         //   1. Кошка
         //   2. Вещи или пауки
@@ -357,7 +378,8 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 visuals: [circle], circle, sweep: buildCatSweep(lane),
                 leapH: 0, leapTime: CAT_LEAP_TIME, landSquash: -1,
                 // последняя кошка: после приземления на неё падает коробка
-                // (obstacleCount инкрементится ниже, поэтому здесь ещё 4 из 5)
+                // (obstacleCount инкрементится ниже, поэтому здесь счётчик ещё
+                // не последний: 4 из 5 в обычном режиме, 1 из 2 в dev)
                 boxTrap: obstacleCount === OBSTACLE_COUNT - 1,
                 box: null, boxState: 'none', boxT: 0, boxRestY: 0, boxYaw: 0,
             };
@@ -507,8 +529,13 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         // финальная кошка: через CAT_BOX_DELAY после приземления на неё
         // падает коробка (updateCatBox)
         if (o.boxState === 'wait' || o.boxState === 'fall') updateCatBox(o, dt);
-        // мышка прошла точку приземления — кошка осталась отдыхать, препятствие позади
-        if (mouse.position.z > o.target.z + CAT_RESOLVE_AHEAD) {
+        // мышка прошла точку приземления — кошка осталась отдыхать, препятствие позади.
+        // Но если на кошку падает коробка (финальное испытание), препятствие не
+        // разруляем до приземления коробки: иначе очистка убьёт коробку в полёте
+        // и кошка не убежала бы с ней (на обычной скорости коробка успевает упасть
+        // раньше, на dev-скорости — нет)
+        if (mouse.position.z > o.target.z + CAT_RESOLVE_AHEAD &&
+            (o.boxState === 'none' || o.boxState === 'done')) {
             notePassed();
             clearObstacle(); // кошка остаётся на поле (catOnField) до конца забега
         }
