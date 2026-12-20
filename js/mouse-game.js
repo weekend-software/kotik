@@ -54,6 +54,12 @@ const CAT_RESOLVE_AHEAD = 0.8;     // мышка прошла точку на с
 const CAT_SWEEP_LOCK = 0.5;        // сколько секунд зона стоит на целевой дорожке
 const CAT_SWEEP_STEP0 = 0.12;      // длительность первого шага рулетки, с
 const CAT_SWEEP_SLOW = 1.3;        // каждый следующий шаг длиннее предыдущего во столько раз
+// Финальное испытание: последнее препятствие всегда прыжок кошки, но после
+// прыжка на кошку падает коробка — кошка прижата и охотиться больше не может.
+const CAT_BOX_DELAY = 0.7;         // от приземления до падения коробки:
+                                   // отскок 0.25 с + пауза 0.45 с
+const CAT_BOX_SINK = 0.8;         // доля высоты коробки, на которую она опускается на кошку:
+                                  // коробка накрывает голову целиком и садится на плечи
 
 // Падение вещи: общий красный прямоугольник на дорожке мышки и одной смежной;
 // вещь падает так, чтобы накрыть обе дорожки: высокая (торшер, вешалка) падает
@@ -152,6 +158,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
     let spots = [];            // точки срабатывания с джиттером (на каждый забег)
     let lastKind = null;       // предыдущий вид препятствия (не повторять подряд)
     let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
+    let catPinned = false;     // коробка накрыгла кошку — охотиться она больше не может
     let camTriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
                                // null — камера ещё не поехала вперёд
 
@@ -284,6 +291,9 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
 
     // --- Препятствия: порождение ---
     function pickKind() {
+        // Последнее препятствие всегда прыжок кошки (пункт TODO «Режим мышки»):
+        // после прыжка на кошку падает коробка (boxTrap).
+        if (obstacleCount === OBSTACLE_COUNT - 1) return 'cat';
         let kind = ['cat', 'fall', 'web'][(Math.random() * 3) | 0];
         if (kind === lastKind) { // одно препятствие подряд не повторяется
             kind = ['cat', 'fall', 'web'][(Math.random() * 3) | 0];
@@ -310,6 +320,10 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 from: onScreen ? { x: cat.group.position.x, z: cat.group.position.z } : null,
                 visuals: [circle], circle, sweep: buildCatSweep(lane),
                 leapH: 0, leapTime: CAT_LEAP_TIME, landSquash: -1,
+                // последняя кошка: после приземления на неё падает коробка
+                // (obstacleCount инкрементится ниже, поэтому здесь ещё 4 из 5)
+                boxTrap: obstacleCount === OBSTACLE_COUNT - 1,
+                box: null, boxState: 'none', boxT: 0, boxRestY: 0, boxYaw: 0,
             };
         } else if (kind === 'fall') {
             // Прямоугольник: дорожка мышки + одна смежная (для крайней дорожки
@@ -439,6 +453,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 o.landSquash = 0.25;
                 o.phase = 'landed';
                 o.t = 0;
+                if (o.boxTrap) { o.boxState = 'wait'; o.boxT = CAT_BOX_DELAY; }
                 // мышка не успела уйти — кошка приземлилась прямо на неё
                 const d = Math.hypot(mouse.position.x - o.target.x, mouse.position.z - o.target.z);
                 if (d < CAT_CATCH_RADIUS) caught('cat');
@@ -453,10 +468,58 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             cat.group.scale.set(0.9 * (1 + 0.1 * s), 0.9 * (1 - 0.18 * s), 0.9 * (1 + 0.1 * s));
             if (o.landSquash < 0) cat.group.scale.setScalar(0.9);
         }
+        // финальная кошка: через CAT_BOX_DELAY после приземления на неё
+        // падает коробка (updateCatBox)
+        if (o.boxState === 'wait' || o.boxState === 'fall') updateCatBox(o, dt);
         // мышка прошла точку приземления — кошка осталась отдыхать, препятствие позади
         if (mouse.position.z > o.target.z + CAT_RESOLVE_AHEAD) {
             notePassed();
             clearObstacle(); // кошка остаётся на поле (catOnField) до конца забега
+        }
+    }
+
+    // Коробка на кошку (финальное испытание): через CAT_BOX_DELAY после
+    // приземления с высоты падения вещей срывается коробка, накрывает кошку
+    // («тыдыщ!», catPinned) и остаётся с ней до конца попытки — как упавшие
+    // вещи, переносится в propsRoot.
+    function updateCatBox(o, dt) {
+        if (o.boxState === 'wait') {
+            o.boxT -= dt;
+            if (o.boxT > 0) return;
+            o.boxState = 'fall';
+            o.boxT = 0;
+            const prop = createFallingProp('box');
+            // коробка опускается на кошку на CAT_BOX_SINK доли своей высоты:
+            // голова полностью внутри, коробка садится на плечи. Высота коробки
+            // берётся из модели (origin — у основания), глубина отсчитывается
+            // от макушки кошки
+            const catTop = new THREE.Box3().setFromObject(cat.group).max.y;
+            const pb = new THREE.Box3().setFromObject(prop);
+            o.boxRestY = Math.max(catTop - CAT_BOX_SINK * (pb.max.y - pb.min.y) - pb.min.y, 0);
+            o.boxYaw = (Math.random() * 2 - 1) * 0.35;
+            prop.position.set(cat.group.position.x, FALL_HEIGHT, cat.group.position.z);
+            prop.rotation.set(0.1, o.boxYaw, 0.07);
+            obstacleRoot.add(prop);
+            o.visuals.push(prop);
+            o.box = prop;
+            return;
+        }
+        // падение с ускорением — как у вещей в препятствии «падение»
+        o.boxT += dt;
+        const k = Math.min(o.boxT / FALL_TIME, 1);
+        o.box.position.y = FALL_HEIGHT + (o.boxRestY - FALL_HEIGHT) * k * k;
+        if (k >= 1) {
+            o.box.position.y = o.boxRestY;
+            o.box.rotation.set(0, o.boxYaw, 0);
+            playThud(); // «тыдыщ!» — коробка накрыгла кошку
+            catPinned = true; // кошка прижата коробкой: охотиться больше не может
+            o.boxState = 'done';
+            // коробка остаётся с кошкой до конца попытки — переносим её
+            // в propsRoot, чтобы очистка препятствия её не тронула
+            obstacleRoot.remove(o.box);
+            propsRoot.add(o.box);
+            const vi = o.visuals.indexOf(o.box);
+            if (vi >= 0) o.visuals.splice(vi, 1);
         }
     }
 
@@ -737,6 +800,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         clearProps(); // сваленные вещи прошлого забега
         // Кошка: на обычное место у сыра и скрыта — выйдет с первым препятствием
         catOnField = false;
+        catPinned = false; // коробка прошлого забега убрана в clearProps()
         cat.group.visible = false;
         cat.group.position.set(0, 0, 2.0);
         cat.group.rotation.set(0, 0, 0);
@@ -789,10 +853,11 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         if (state === 'running') {
             updateRunningMouse(dt);
             // кошка следит за мышкой, пока отдыхает; в фазах fuse/leap
-            // направлением управляет сама логика препятствия (catFace / leapDir)
+            // направлением управляет сама логика препятствия (catFace / leapDir);
+            // прижатая коробкой кошка не следит (catPinned)
             const catBusy = obstacle && obstacle.kind === 'cat' &&
                 (obstacle.phase === 'fuse' || obstacle.phase === 'leap');
-            if (catOnField && !catBusy) catTrackMouse(dt);
+            if (catOnField && !catBusy && !catPinned) catTrackMouse(dt);
             return;
         }
 
@@ -803,12 +868,12 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             const e = k * k * (3 - 2 * k); // smoothstep
             mouse.rotation.z = Math.PI * e;
             mouse.position.y = Math.sin(Math.PI * k) * 0.1 + 0.17 * e;
-            if (catOnField) catTrackMouse(dt);
+            if (catOnField && !catPinned) catTrackMouse(dt);
             if (caughtT >= CAUGHT_DELAY) showResult(caughtKind);
             return;
         }
 
-        if (state === 'arrived' && catOnField) {
+        if (state === 'arrived' && catOnField && !catPinned) {
             catTrackMouse(dt);
         }
     }
@@ -826,6 +891,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         if (boxes) boxes.visible = true;
         // вернуть кошку на место и в обычную позу (при выходе в меню/перезапуске)
         catOnField = false;
+        catPinned = false;
         cat.group.visible = true;
         cat.group.position.set(0, 0, 2.0);
         cat.group.rotation.set(0, 0, 0);
