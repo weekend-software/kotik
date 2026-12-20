@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { createMouseModel } from './models.js';
 import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
+import { createCountdown } from './countdown.js';
 import { playClick, playScore, playWin, playLose } from './audio.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек
@@ -22,8 +23,6 @@ const GAME_TIME = DEV_MODE ? 10 : 60;
 const SPAWN_INTERVAL_START = RUN_TIME;
 const SPAWN_INTERVAL_END = 1.0;
 const INTERVAL_RAMP_AT = 0.8;      // доля таймера, к которой интервал уже минимальный
-const COUNTDOWN_STEP = 0.7;        // секунды на цифру отсчёта
-const START_WORD_TIME = 0.5;       // показ «Старт!»
 const CAT_SPEED = 10;              // скорость перемещения кошки между дорожками, м/с
 const EAT_ANIM_TIME = 0.15;        // анимация «съели» (уменьшение мышки)
 // «Ум» мышек: если до 30% пути кошка на дорожке мышки, она реагирует:
@@ -35,8 +34,6 @@ const LANE_CHANGE_AT = 0.4;       // реакция (б): смена дорож�
 const LANE_CHANGE_TIME = 0.2;     // длительность бокового скольжения при смене дорожки
 const ADJACENT = [[1], [0, 2], [1]]; // соседние дорожки для каждой (0=лево, 1=центр, 2=право)
 const KEY_CODES = ['KeyA', 'KeyS', 'KeyD'];
-const COUNT_WORDS = ['3', '2', '1', 'Старт!'];
-const WORD_TIMES = [COUNTDOWN_STEP, COUNTDOWN_STEP, COUNTDOWN_STEP, START_WORD_TIME];
 
 export function createCatMode({ scene, cat, decorMice }) {
     // --- DOM ---
@@ -67,12 +64,17 @@ export function createCatMode({ scene, cat, decorMice }) {
     let eaten = 0;
     let timeLeft = GAME_TIME;
     let overtime = false;     // таймер вышел: спавн остановлен, победа — только когда все пойманы
-    let cdT = 0;              // время внутри текущего слова отсчёта
-    let cdIdx = 0;            // индекс текущего слова (3-е = «Старт!»)
     let spawnTimer = 0;
     const mice = [];          // активные мышки: { lane, progress, eatChecked, eatenT, baseX, wobble, mesh }
     // Накопительная вероятность реакции (б): одинаковые решения её снижают, побег сбрасывает к 0.5
     let laneChangeProb = 0.5;
+
+    // Отсчёт старта: по окончании — игра началась
+    const countdown = createCountdown(countdownEl, () => {
+        state = 'running';
+        timeLeft = GAME_TIME;
+        updateTimer();
+    });
 
     function fmtTime(sec) {
         const s = Math.max(0, Math.ceil(sec));
@@ -264,33 +266,7 @@ export function createCatMode({ scene, cat, decorMice }) {
         });
     });
 
-    // --- Таймер и отсчёт ---
-    function updateCountdown(dt) {
-        cdT += dt;
-        if (cdT >= WORD_TIMES[cdIdx]) {
-            cdT -= WORD_TIMES[cdIdx];
-            cdIdx += 1;
-            if (cdIdx >= COUNT_WORDS.length) {
-                // отсчёт окончен — старт игры
-                countdownEl.classList.add('hidden');
-                countdownEl.textContent = '';
-                countdownEl.classList.remove('start-word');
-                state = 'running';
-                timeLeft = GAME_TIME;
-                updateTimer();
-                return;
-            }
-            playClick();
-            showWord();
-        }
-    }
-
-    function showWord() {
-        countdownEl.textContent = COUNT_WORDS[cdIdx];
-        countdownEl.classList.toggle('start-word', cdIdx === COUNT_WORDS.length - 1);
-        countdownEl.classList.remove('hidden');
-    }
-
+    // --- Таймер ---
     function updateTimer() {
         timerEl.textContent = fmtTime(timeLeft);
     }
@@ -319,8 +295,6 @@ export function createCatMode({ scene, cat, decorMice }) {
         eaten = 0;
         timeLeft = GAME_TIME;
         overtime = false;
-        cdT = 0;
-        cdIdx = 0;
         spawnTimer = 0; // первая мышка выбегает сразу после отсчёта
         laneChangeProb = 0.5; // новая игра — накопительная вероятность с начала
         clearMice();
@@ -328,7 +302,7 @@ export function createCatMode({ scene, cat, decorMice }) {
         scoreEl.textContent = '🐭 × 0';
         setActiveLane(catLane);
         updateTimer();
-        showWord();
+        countdown.start();
         screenGame.classList.remove('hidden');
         screenResult.classList.add('hidden');
         if (decorMice) decorMice.group.visible = false; // декоративные мышки не путаются с игровыми
@@ -338,12 +312,13 @@ export function createCatMode({ scene, cat, decorMice }) {
     function update(dt) {
         if (state === 'idle' || state === 'over') return;
         updateCat(dt);
-        if (state === 'countdown') updateCountdown(dt);
+        if (state === 'countdown') countdown.update(dt);
         else if (state === 'running') updateRunning(dt);
     }
 
     function stop() {
         state = 'idle';
+        countdown.stop();
         clearMice();
         screenGame.classList.add('hidden');
         screenResult.classList.add('hidden');

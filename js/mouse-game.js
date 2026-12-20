@@ -1,13 +1,15 @@
 // Игровая логика режима «Мышка». Шаг 1 (TODO «Режим мышки»):
-// одна мышка выбегает из-за коробок и бежит по дорожке к сыру, камера —
-// со стороны мышей (пресет 'mouse' в main.js). Препятствия (прыжок кошки,
-// паутина, падение вещей) и экраны победы/поражения — следующие шаги TODO.
+// после отсчёта «3-2-1-Старт!» одна мышка выбегает из-за коробок с центральной
+// дорожки и бежит к сыру; камера — со стороны мышей (пресет 'mouse' в main.js).
+// Препятствия (прыжок кошки, паутина, падение вещей) и экраны победы/поражения
+// — следующие шаги TODO.
 //
 // Дорожки и путь те же, что в режиме кошки (cat-game.js): z от -2.8 (коробки)
 // до 3.6 (сыр). Боковое покачивание — визуальное, из общего модуля
 // mouse-wobble.js; на логику режима не влияет.
 import { createMouseModel } from './models.js';
 import { createWobble, wobbleOffset, wobbleSlope } from './mouse-wobble.js';
+import { createCountdown } from './countdown.js';
 
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
@@ -29,15 +31,20 @@ export function createMouseMode({ scene, cat, decorMice }) {
     scene.add(mouse);
 
     // --- Состояние ---
-    let state = 'idle';       // idle | running | arrived
-    let lane = 1;
+    let state = 'idle';       // idle | countdown | running | arrived
+    let lane = 1;             // дорожка мышки (старт — центральная)
     let progress = 0;
     let baseX = 0;
     let wobble = createWobble();
 
-    function start() {
+    // Отсчёт старта (общий модуль, как в режиме кошки)
+    const countdownEl = document.getElementById('countdown');
+    const countdown = createCountdown(countdownEl, () => {
         state = 'running';
-        lane = (Math.random() * LANES.length) | 0;
+    });
+
+    function start() {
+        lane = 1; // дорожка старта — центральная
         progress = 0;
         baseX = LANES[lane];
         wobble = createWobble();
@@ -54,9 +61,15 @@ export function createMouseMode({ scene, cat, decorMice }) {
         cat.group.visible = false;
 
         screenMouse.classList.remove('hidden');
+        state = 'countdown';
+        countdown.start();
     }
 
     function update(dt) {
+        if (state === 'countdown') {
+            countdown.update(dt); // мышка уже видна на старте, но ждёт
+            return;
+        }
         if (state !== 'running') return;
 
         progress += dt / MOUSE_RUN_TIME;
@@ -80,6 +93,7 @@ export function createMouseMode({ scene, cat, decorMice }) {
 
     function stop() {
         state = 'idle';
+        countdown.stop();
         mouse.visible = false;
         screenMouse.classList.add('hidden');
         if (decorMice) decorMice.group.visible = true;
