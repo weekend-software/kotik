@@ -5,6 +5,7 @@
 // сыр у стены z=+4 — за спиной кошки.
 
 import * as THREE from 'three';
+import { rollMouseVariant } from './mouse-variants.js';
 
 // ---------------------------------------------------------------------------
 // Утилиты
@@ -1073,7 +1074,13 @@ const MOUSE_RUNS = [
       p0: [0.35, -2.95], c1: [0.75, -1.50], c2: [-0.15, -1.35], p3: [0.10, -2.95] },
 ];
 
-export function createMouseModel() {
+// Мышь с вариативностью: каждая часть (длина хвоста, тело, голова, уши)
+// получает свой множитель размера из {0.8, 1.0, 1.2} (см. mouse-variants.js).
+// Множители применяются к масштабам мешей; позиции подгоняются, чтобы части
+// оставались вместе: голова поднимается вместе с телом, нос следует за
+// кончиком морды, уши садятся на выросшее тело, хвост тянется от точки
+// крепления (толщина трубы не меняется — растёт именно длина).
+export function createMouseModel(variant = rollMouseVariant()) {
     const mouse = new THREE.Group();
     // Модель направлена вдоль +z (голова в +z) — ориентация задаётся тангенсом трассы.
     const bodyMat = lambert(0x9b9ba6);
@@ -1081,38 +1088,56 @@ export function createMouseModel() {
     const darkMat = lambert(0x1a1a1a);
     const pinkMat = lambert(0xd99a9a);
 
+    const { tail: kTail, body: kBody, head: kHead, ear: kEar } = variant;
+    // Насколько поднялся центр тела: сборка головы следует за ним
+    const headLift = 0.085 * (kBody - 1);
+
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 5), bodyMat);
-    body.scale.set(1, 0.92, 1.45);
-    body.position.set(0, 0.085, -0.01);
+    body.scale.set(kBody, 0.92 * kBody, 1.45 * kBody);
+    body.position.set(0, 0.085 * kBody, -0.01); // низ тела остаётся у пола
     mouse.add(body);
 
     const headCone = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.15, 6), bodyMat);
     headCone.rotation.x = Math.PI / 2;
-    headCone.position.set(0, 0.095, 0.115);
+    headCone.scale.setScalar(kHead);
+    headCone.position.set(0, 0.095 + headLift, 0.115);
     mouse.add(headCone);
 
+    // Нос следует за кончиком морды: конус при масштабировании головы двигает свой кончик
     const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 5, 4), pinkMat);
-    nose.position.set(0, 0.095, 0.195);
+    nose.scale.setScalar(kHead);
+    nose.position.set(0, 0.095 + headLift, 0.115 + 0.08 * kHead);
     mouse.add(nose);
 
     for (const sx of [-1, 1]) {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 5, 4), darkMat);
-        eye.position.set(sx * 0.03, 0.125, 0.135);
+        eye.scale.setScalar(kHead);
+        eye.position.set(sx * 0.03 * kHead, 0.125 + headLift, 0.135);
         mouse.add(eye);
 
         const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.012, 7), earMat);
-        ear.position.set(sx * 0.045, 0.165, 0.07);
+        // Высота ушей следует за размером тела (иначе при большом теле уши
+        // утопают в нём), а размер самих ушей масштабируется независимо
+        ear.scale.setScalar(kEar);
+        ear.position.set(sx * 0.045, 0.165 * kBody, 0.07);
         ear.rotation.z = -sx * 0.3;
         ear.rotation.x = -0.2;
         mouse.add(ear);
     }
 
-    const tailCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, 0.07, -0.11),
-        new THREE.Vector3(0.02, 0.09, -0.20),
-        new THREE.Vector3(0.06, 0.06, -0.27),
-        new THREE.Vector3(0.10, 0.03, -0.32),
-    ]);
+    // Хвост: контрольные точки растягиваются от точки крепления (первая точка
+    // кривой, на теле) множителем длины; форма сохраняется пропорционально
+    const TAIL_PTS = [
+        [0, 0.07, -0.11],    // крепление на теле
+        [0.02, 0.09, -0.20],
+        [0.06, 0.06, -0.27],
+        [0.10, 0.03, -0.32],
+    ];
+    const tailCurve = new THREE.CatmullRomCurve3(TAIL_PTS.map(([x, y, z]) => new THREE.Vector3(
+        x * kTail,
+        0.07 + (y - 0.07) * kTail,
+        -0.11 + (z + 0.11) * kTail,
+    )));
     const tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 8, 0.007, 4, false), pinkMat);
     mouse.add(tail);
 

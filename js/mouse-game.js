@@ -57,11 +57,21 @@ const CAT_SWEEP_LOCK = 0.5;        // сколько секунд зона ст�
 const CAT_SWEEP_STEP0 = 0.12;      // длительность первого шага рулетки, с
 const CAT_SWEEP_SLOW = 1.3;        // каждый следующий шаг длиннее предыдущего во столько раз
 // Финальное испытание: последнее препятствие всегда прыжок кошки, но после
-// прыжка на кошку падает коробка — кошка прижата и охотиться больше не может.
+// прыжка на кошку падает коробка, и кошка убегает с ней на голове в сторону,
+// за экран — охотиться на мышку она больше не может.
 const CAT_BOX_DELAY = 0.7;         // от приземления до падения коробки:
                                    // отскок 0.25 с + пауза 0.45 с
 const CAT_BOX_SINK = 0.8;         // доля высоты коробки, на которую она опускается на кошку:
                                   // коробка накрывает голову целиком и садится на плечи
+// Побег после коробки (по фидбэку): «мяяяяу!», затем несколько замешанных
+// поворотов в разные стороны, потом кошка разворачивается в сторону побега
+// (спиной к мышке) и галопом убегает за экран.
+const CAT_FLEE_TURN_TIME = 0.35;    // длительность одного замешанного поворота
+const CAT_FLEE_FINAL_TURN = 0.25;   // длительность финального разворота в сторону побега
+const CAT_FLEE_SPEED = 3.2;         // скорость побега, м/с — быстрый галоп
+const CAT_FLEE_HOP = 0.05;          // высота подскока во время бега
+const CAT_FLEE_HZ = 4;              // подскоков в секунду
+const CAT_FLEE_EXIT_X = 2.8;        // |x|, при котором кошка считается ушедшей за экран
 
 // Падение вещи: общий красный прямоугольник на дорожке мышки и одной смежной;
 // вещь падает так, чтобы накрыть обе дорожки: высокая (торшер, вешалка) падает
@@ -175,6 +185,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                                // выбирается при старте забега; 4-е — другой вариант
     let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
     let catPinned = false;     // коробка накрыгла кошку — охотиться она больше не может
+    let catFlee = null;        // {dir, t, box, boxRestY} — кошка убегает за экран с коробкой
     let camTriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
                                // null — камера ещё не поехала вперёд
 
@@ -505,8 +516,8 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
 
     // Коробка на кошку (финальное испытание): через CAT_BOX_DELAY после
     // приземления с высоты падения вещей срывается коробка, накрывает кошку
-    // («тыдыщ!», catPinned) и остаётся с ней до конца попытки — как упавшие
-    // вещи, переносится в propsRoot.
+    // («тыдыщ!», catPinned), после чего кошка убегает с ней на голове за экран
+    // (startCatFlee / updateCatFlee).
     function updateCatBox(o, dt) {
         if (o.boxState === 'wait') {
             o.boxT -= dt;
@@ -539,12 +550,79 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             playThud(); // «тыдыщ!» — коробка накрыгла кошку
             catPinned = true; // кошка прижата коробкой: охотиться больше не может
             o.boxState = 'done';
-            // коробка остаётся с кошкой до конца попытки — переносим её
-            // в propsRoot, чтобы очистка препятствия её не тронула
+            // коробка едет на макушке кошки; переносим её в propsRoot, чтобы
+            // очистка препятствия её не тронула (уберёт clearProps в конце забега)
             obstacleRoot.remove(o.box);
             propsRoot.add(o.box);
             const vi = o.visuals.indexOf(o.box);
             if (vi >= 0) o.visuals.splice(vi, 1);
+            startCatFlee(o); // кошка убегает с коробкой на голове за экран
+        }
+    }
+
+    // Побег кошки после коробки (по фидбэку): «мяяяяу!» — затем несколько
+    // замешанных поворотов в разные стороны, финальный разворот в сторону
+    // побега (подальше от мышки, спиной к ней) и галоп за экран. Коробка
+    // всё это время едет у кошки на голове: yaw следует за поворотом, x/y —
+    // за подскоками. За краем экрана кошка и коробка скрываются; в propsRoot
+    // коробка останется до конца попытки (очистка — clearProps).
+    function startCatFlee(o) {
+        playCatMeow(); // «мяяяяу!» — коробка упала кошке на голову
+        catFlee = {
+            phase: 'spin', t: 0,
+            // несколько поворотов в разные стороны (относительные углы, рад)
+            spins: [2.4, -2.0, 2.8, -1.6],
+            spinBase: cat.group.rotation.y,
+            box: o.box, boxRestY: o.boxRestY,
+            // коробка на макушке при поворотах сохраняет относительный yaw
+            relYaw: o.boxYaw - cat.group.rotation.y,
+            dir: 0, rotFrom: 0, rotTo: 0,
+        };
+    }
+
+    function updateCatFlee(dt) {
+        if (!catFlee) return;
+        const f = catFlee;
+        f.t += dt;
+        let hop = 0;
+        if (f.phase === 'spin') {
+            // замешанные повороты: каждый плавно докручивается до своего угла
+            const idx = Math.floor(f.t / CAT_FLEE_TURN_TIME);
+            if (idx >= f.spins.length) {
+                // все повороты сделаны — финальный разворот в сторону побега
+                f.dir = mouse.position.x >= cat.group.position.x ? -1 : 1;
+                f.phase = 'turn';
+                f.t = 0;
+                f.rotFrom = cat.group.rotation.y;
+                f.rotTo = f.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+            } else {
+                let acc = 0;
+                for (let i = 0; i < idx; i++) acc += f.spins[i];
+                const from = f.spinBase + acc;
+                const k = Math.min((f.t - idx * CAT_FLEE_TURN_TIME) / CAT_FLEE_TURN_TIME, 1);
+                const s = k * k * (3 - 2 * k); // smoothstep
+                cat.group.rotation.y = from + f.spins[idx] * s;
+            }
+        } else if (f.phase === 'turn') {
+            const k = Math.min(f.t / CAT_FLEE_FINAL_TURN, 1);
+            const s = k * k * (3 - 2 * k);
+            cat.group.rotation.y = f.rotFrom + (f.rotTo - f.rotFrom) * s;
+            if (k >= 1) { f.phase = 'run'; f.t = 0; }
+        } else {
+            // галоп в сторону, за экран
+            hop = Math.abs(Math.sin(f.t * Math.PI * CAT_FLEE_HZ)) * CAT_FLEE_HOP;
+            cat.group.position.x += f.dir * CAT_FLEE_SPEED * dt;
+        }
+        cat.group.position.y = hop;
+        // коробка катится на макушке: x/y/подскок — за кошкой, yaw — за поворотом
+        f.box.position.x = cat.group.position.x;
+        f.box.position.y = f.boxRestY + hop;
+        f.box.rotation.y = cat.group.rotation.y + f.relYaw;
+        if (f.phase === 'run' && Math.abs(cat.group.position.x) >= CAT_FLEE_EXIT_X) {
+            cat.group.visible = false; // за экраном — прячем до следующего забега
+            f.box.visible = false;
+            cat.group.position.y = 0;
+            catFlee = null;
         }
     }
 
@@ -863,6 +941,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         // Кошка: на обычное место у сыра и скрыта — выйдет с первым препятствием
         catOnField = false;
         catPinned = false; // коробка прошлого забега убрана в clearProps()
+        catFlee = null;    // побег прошлого забега завершён/прерван
         cat.group.visible = false;
         cat.group.position.set(0, 0, 2.0);
         cat.group.rotation.set(0, 0, 0);
@@ -923,6 +1002,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             const catBusy = obstacle && obstacle.kind === 'cat' &&
                 (obstacle.phase === 'fuse' || obstacle.phase === 'leap');
             if (catOnField && !catBusy && !catPinned) catTrackMouse(dt);
+            updateCatFlee(dt); // после коробки кошка убегает за экран
             return;
         }
 
@@ -942,6 +1022,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             // победная последовательность: подход к сыру и экран победы;
             // кошка, отдыхающая на поле, продолжает следить (если свободна)
             if (catOnField && !catPinned) catTrackMouse(dt);
+            updateCatFlee(dt);
             updateWinSequence(dt);
             return;
         }
@@ -961,6 +1042,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         // вернуть кошку на место и в обычную позу (при выходе в меню/перезапуске)
         catOnField = false;
         catPinned = false;
+        catFlee = null;
         cat.group.visible = true;
         cat.group.position.set(0, 0, 2.0);
         cat.group.rotation.set(0, 0, 0);
