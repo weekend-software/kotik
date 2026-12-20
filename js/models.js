@@ -176,16 +176,39 @@ export function createAttic() {
 
     // Плинтусы: крашеные доски по низу обеих фронтальных стен. Конфликтов нет:
     // коробки у стены z=-4 стоят от z≈-3.8, блюдце сыра у z=+4 — от z≈3.85,
-    // паучья паутина в углу начинается выше y=1.1
+    // паучья паутина в углу начинается выше y=1.1. У z=+4 плинтус распилен на
+    // два сегмента с зазором 0.22 под норку мышки (x∈[-0.26, -0.04])
     const plinthMat = lambert(0xd9cba6);
     const plinthGeo = new THREE.BoxGeometry(HALF * 2, 0.18, 0.045);
-    for (const zs of [-1, 1]) {
-        const plinth = new THREE.Mesh(plinthGeo, plinthMat);
-        plinth.position.set(0, 0.09, zs * (HALF - 0.0225));
-        plinth.castShadow = true;
-        plinth.receiveShadow = true;
-        attic.add(plinth);
+    const plinthBack = new THREE.Mesh(plinthGeo, plinthMat);
+    plinthBack.position.set(0, 0.09, -(HALF - 0.0225));
+    plinthBack.castShadow = true;
+    plinthBack.receiveShadow = true;
+    attic.add(plinthBack);
+    for (const [w, x] of [[3.74, -2.13], [4.04, 1.98]]) {
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, 0.045), plinthMat);
+        seg.position.set(x, 0.09, HALF - 0.0225);
+        seg.castShadow = true;
+        seg.receiveShadow = true;
+        attic.add(seg);
     }
+
+    // Норка мышки: тёмная арка на стене z=+4 справа от тарелки сыра (сыр на x=-0.5).
+    // Плоская декаль на стене (Basic-материал — свет на неё не влияет), торчит над
+    // плинтусом на 0.16; через зазор в плинтусе виден её низ — «вход и в плинтусе».
+    const burrow = new THREE.Shape();
+    burrow.moveTo(-0.11, 0);
+    burrow.lineTo(0.11, 0);
+    burrow.lineTo(0.11, 0.23);
+    burrow.absarc(0, 0.23, 0.11, 0, Math.PI, false);
+    burrow.closePath();
+    const burrowMesh = new THREE.Mesh(
+        new THREE.ShapeGeometry(burrow),
+        new THREE.MeshBasicMaterial({ color: 0x100c08 })
+    );
+    burrowMesh.position.set(-0.15, 0, HALF - 0.004);
+    burrowMesh.rotation.y = Math.PI;
+    attic.add(burrowMesh);
 
     // Фронтоны (треугольные части стен x = ±4 над стеной)
     const gableShape = new THREE.Shape();
@@ -261,6 +284,73 @@ export function createAttic() {
     mullionH.position.set(fx - 0.01, winY, winZ);
     attic.add(mullionV, mullionH);
 
+    // Стена x = +4 (напротив окна): достроена целиком, с дверным проёмом.
+    // Левая стена x=-4 осталась открытой (окно — парящая створка): асимметрия осознанная.
+    const wallShape = new THREE.Shape();
+    wallShape.moveTo(-HALF, 0);
+    wallShape.lineTo(HALF, 0);
+    wallShape.lineTo(HALF, EAVE_Y);
+    wallShape.lineTo(-HALF, EAVE_Y);
+    wallShape.closePath();
+    // Дверной проём 0.9×2.05: локальный x∈[0.35, 1.25] → мир z∈[0.35, 1.25].
+    // Отверстие: winding обратный (CW); за проёмом — тёмный фон сцены (стена односторонняя)
+    const doorHole = new THREE.Path();
+    doorHole.moveTo(0.35, 0);
+    doorHole.lineTo(0.35, 2.05);
+    doorHole.lineTo(1.25, 2.05);
+    doorHole.lineTo(1.25, 0);
+    doorHole.closePath();
+    wallShape.holes.push(doorHole);
+    // UV ShapeGeometry — в метрах; клон обоев с repeat(1,1): тайл 1м, как у фронтальных стен
+    const sideWallMat = new THREE.MeshLambertMaterial({ map: wallpaperMat.map.clone() });
+    sideWallMat.map.repeat.set(1, 1);
+    const sideWall = new THREE.Mesh(new THREE.ShapeGeometry(wallShape), sideWallMat);
+    sideWall.position.set(HALF, 0, 0);
+    sideWall.rotation.y = -Math.PI / 2; // нормаль в комнату (-x)
+    sideWall.receiveShadow = true;
+    attic.add(sideWall);
+
+    // Рамка проёма: косяки и перемычка — тёмное дерево, как у оконной рамы
+    const jambGeo = new THREE.BoxGeometry(0.09, 2.05, 0.09);
+    for (const dz of [0.305, 1.295]) {
+        const jamb = new THREE.Mesh(jambGeo, frameMat);
+        jamb.position.set(3.955, 1.025, dz);
+        jamb.castShadow = true;
+        jamb.receiveShadow = true;
+        attic.add(jamb);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 1.08), frameMat);
+    lintel.position.set(3.955, 2.095, 0.8);
+    lintel.castShadow = true;
+    lintel.receiveShadow = true;
+    attic.add(lintel);
+
+    // Полотно двери: петля на косяке A (z=0.37), приоткрыта на ~25° (-0.44 рад) в комнату;
+    // свободный край уходит в -x. Цвета — как у тумбочки (дерево + латунь)
+    const hinge = new THREE.Group();
+    hinge.position.set(3.955, 0, 0.37);
+    hinge.rotation.y = -0.44;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.96, 0.86), lambert(0x7a5c3a));
+    leaf.position.set(0, 1.01, 0.43);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    hinge.add(leaf);
+    // Две врезные панели на грани, обращённой в комнату (-x), и латунная ручка у свободного края
+    for (const py of [-0.46, 0.46]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.7, 0.55), lambert(0x5f472e));
+        panel.position.set(-0.0225, py, 0);
+        panel.castShadow = true;
+        panel.receiveShadow = true;
+        leaf.add(panel);
+    }
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 6), lambert(0xb08d3f));
+    knob.rotation.z = Math.PI / 2;
+    knob.position.set(-0.0375, 0, 0.33);
+    knob.castShadow = true;
+    knob.receiveShadow = true;
+    leaf.add(knob);
+    attic.add(hinge);
+
     return attic;
 }
 
@@ -287,6 +377,9 @@ export function createLights() {
     sun.shadow.camera.near = 0.5;
     sun.shadow.camera.far = 25;
     sun.shadow.bias = -0.0004;
+    // Тени на 50% прозрачнее (фидбэк пользователя): тень блокирует 50% прямого
+    // света вместо 100%. Требует three >= r167 (у нас закреплён 0.187.0).
+    sun.shadow.intensity = 0.5;
     lights.add(sun, sun.target);
 
     // Мягкая холодная подсветка спереди-справа, чтобы объекты не были чёрными
