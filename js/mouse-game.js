@@ -1,4 +1,4 @@
-// Игровая логика режима «Мышка». Шаг 1 (TODO «Режим мышки»):
+// Игровая логика режима «Мышка» (TODO «Режим мышки»):
 // после отсчёта «3-2-1-Старт!» одна мышка выбегает из-за коробок с центральной
 // дорожки и бежит к сыру; камера — со стороны мышей (пресет 'mouse' в main.js).
 // Препятствия (прыжок кошки, паутина, падение вещей) и экраны победы/поражения
@@ -14,10 +14,13 @@ import { createCountdown } from './countdown.js';
 const LANES = [-1.2, 0, 1.2];      // x-координаты дорожек (как в режиме кошки)
 const PATH_START_Z = -2.8;         // мышка выбегает перед коробками
 const PATH_END_Z = 3.6;            // сыр
-const MOUSE_RUN_TIME = 8;          // временно: медленнее режима кошки (3 с).
-                                   // Следующий пункт TODO задаст 45 секунд.
-const HOPS = 12;                   // прыжков на весь путь: густота шагов
-                                   // подстраивается под медленный бег
+const MOUSE_RUN_TIME = 45;         // общее время прохода пути (TODO «Режим мышки»):
+                                   // медленнее режима кошки (3 с)
+const HOPS = 90;                   // прыжков на весь путь — 2 в секунду:
+                                   // интенсивная, быстрая поступь
+const HOP_AMP = 0.03;              // высота подпрыгивания: ниже, чем 0.045 в режиме
+                                   // кошки, иначе на медленной поступи мышка
+                                   // выглядела бы прыгающей на месте
 const CHEESE_X = -0.5;             // сыр: куда мышка доворачивает мордой
 const CHEESE_Z = 3.72;             // (см. createCheese в models.js)
 
@@ -80,7 +83,7 @@ export function createMouseMode({ scene, cat, decorMice }) {
         mouse.position.x = baseX + wobbleOffset(wobble, u);
         mouse.rotation.y = Math.atan2(wobbleSlope(wobble, u), PATH_END_Z - PATH_START_Z);
         // подпрыгивание на бегу
-        mouse.position.y = Math.abs(Math.sin(u * Math.PI * HOPS)) * 0.045;
+        mouse.position.y = Math.abs(Math.sin(u * Math.PI * HOPS)) * HOP_AMP;
 
         if (progress >= 1) {
             // Дошла до сыра: остановиться и повернуть к нему мордой.
