@@ -133,7 +133,7 @@ export function createCatMode({ scene, cat, decorMice }) {
         resultPanel.className = win ? 'result-panel win' : 'result-panel lose'; // зелёный блок при победе, красный при проигрыше
         resultTitle.textContent = win ? 'Сыр спасён!' : 'Сыр съеден!';
         resultText.textContent = win
-            ? `Время вышло — ни одна мышка не добралась до сыра. Съедено мышек: ${eaten}.`
+            ? `Время вышло - ни одна мышка не добралась до сыра. Съедено мышек: ${eaten}.`
             : `Мышка проскочила мимо кошки и добралась до сыра. Съедено мышек: ${eaten}.`;
         screenResult.classList.remove('hidden');
         if (win) playWin(); else playLose();
