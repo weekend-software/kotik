@@ -1,0 +1,152 @@
+// Точка входа: рендерер, сцена чердака, менеджер экранов, камеры, игровой цикл.
+import * as THREE from 'three';
+import { createAttic, createLights, createBoxes, createCat, createMice, createCheese } from './models.js';
+import { createCatMode } from './cat-game.js';
+import { initAudio, playClick } from './audio.js';
+
+// --- Рендерер / сцена / камера ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0c12);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 50);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+// --- Сборка сцены ---
+scene.add(createLights());
+scene.add(createAttic());
+scene.add(createBoxes());
+
+const cat = createCat();
+scene.add(cat.group);
+
+const mice = createMice(3);
+scene.add(mice.group);
+
+const cheese = createCheese();
+scene.add(cheese);
+
+// --- Пресеты камер (зафиксированы в плане) ---
+const CAMERAS = {
+    // угловой обзор: кошка с сыром внизу, коробки вверху
+    menu:  { pos: new THREE.Vector3(3.7, 2.6, 3.5), look: new THREE.Vector3(-0.4, 0.4, 0.2), fov: 62 },
+    // кошка внизу экрана, коробки вверху (камера за кошкой, у потолка)
+    cat:   { pos: new THREE.Vector3(0, 2.6, 3.8), look: new THREE.Vector3(0, 0.1, -1.5), fov: 62 },
+    // наоборот: коробки внизу, кошка вверху (камера над коробками у стены)
+    mouse: { pos: new THREE.Vector3(0, 2.6, -3.85), look: new THREE.Vector3(0, -1.0, -0.15), fov: 70 },
+};
+
+const camCurrent = { pos: CAMERAS.menu.pos.clone(), look: CAMERAS.menu.look.clone(), fov: CAMERAS.menu.fov };
+const camFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: CAMERAS.menu.fov };
+const camTarget = { pos: CAMERAS.menu.pos.clone(), look: CAMERAS.menu.look.clone(), fov: CAMERAS.menu.fov };
+let camTween = 1; // прогресс перехода 0..1; 1 = камера на месте
+const CAM_LERP_SPEED = 1.4; // переход ~0.7 секунды
+
+camera.fov = camCurrent.fov;
+camera.updateProjectionMatrix();
+
+function setCameraPreset(name) {
+    camFrom.pos.copy(camCurrent.pos);
+    camFrom.look.copy(camCurrent.look);
+    camFrom.fov = camCurrent.fov;
+    camTarget.pos.copy(CAMERAS[name].pos);
+    camTarget.look.copy(CAMERAS[name].look);
+    camTarget.fov = CAMERAS[name].fov;
+    camTween = 0;
+}
+
+// --- Менеджер экранов ---
+const screenMenu = document.getElementById('screen-menu');
+const screenPlaceholder = document.getElementById('screen-placeholder');
+const placeholderTitle = document.getElementById('placeholder-title');
+const placeholderText = document.getElementById('placeholder-text');
+
+const PLACEHOLDER_TEXT = {
+    mouse: 'Режим «Мышка» — в разработке. Побег от кошки по чердаку скоро появится.',
+};
+
+// --- Режим кошки ---
+const game = createCatMode({ scene, cat, decorMice: mice });
+
+function showMenu() {
+    screenMenu.classList.remove('hidden');
+    screenPlaceholder.classList.add('hidden');
+    setCameraPreset('menu');
+}
+
+function showPlaceholder(mode) {
+    screenMenu.classList.add('hidden');
+    screenPlaceholder.classList.remove('hidden');
+    placeholderTitle.textContent = 'Режим в разработке';
+    placeholderText.textContent = PLACEHOLDER_TEXT[mode];
+    setCameraPreset('mouse');
+}
+
+function startCatGame() {
+    screenMenu.classList.add('hidden');
+    screenPlaceholder.classList.add('hidden');
+    setCameraPreset('cat');
+    game.start();
+}
+
+function onButton(fn) {
+    return (event) => {
+        initAudio(); // первый жест «будит» AudioContext
+        playClick();
+        fn(event);
+    };
+}
+
+document.getElementById('btn-cat').addEventListener('click', onButton(startCatGame));
+document.getElementById('btn-mouse').addEventListener('click', onButton(() => showPlaceholder('mouse')));
+document.getElementById('btn-back').addEventListener('click', onButton(showMenu));
+document.getElementById('btn-replay').addEventListener('click', onButton(() => game.start()));
+document.getElementById('btn-menu2').addEventListener('click', onButton(() => {
+    game.stop();
+    showMenu();
+}));
+
+// --- Окно ---
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- Игровой цикл ---
+const clock = new THREE.Clock();
+let elapsed = 0;
+
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.1);
+    elapsed += dt;
+
+    cat.update(dt, elapsed);
+    mice.update(dt, elapsed);
+    game.update(dt);
+
+    // Плавный переход камеры между пресетами (позиция, цель и fov)
+    if (camTween < 1) {
+        camTween = Math.min(1, camTween + dt * CAM_LERP_SPEED);
+        const s = camTween * camTween * (3 - 2 * camTween); // smoothstep
+        camCurrent.pos.lerpVectors(camFrom.pos, camTarget.pos, s);
+        camCurrent.look.lerpVectors(camFrom.look, camTarget.look, s);
+        camCurrent.fov = camFrom.fov + (camTarget.fov - camFrom.fov) * s;
+        camera.fov = camCurrent.fov;
+        camera.updateProjectionMatrix();
+    }
+    camera.position.copy(camCurrent.pos);
+    camera.lookAt(camCurrent.look);
+
+    renderer.render(scene, camera);
+}
+
+animate();
