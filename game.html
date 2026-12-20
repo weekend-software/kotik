@@ -50,6 +50,15 @@
             font-size: clamp(14px, 2vw, 18px);
             margin-top: 8px;
             text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+            /* подпись-авторство: чуть наклонена и со слабой пульсацией */
+            transform: rotate(-2.5deg);
+            animation: credit-pulse 2.8s ease-in-out infinite;
+        }
+
+        /* пульсация мягкая: наклон сохраняется на всех кадрах анимации */
+        @keyframes credit-pulse {
+            0%, 100% { opacity: 0.82; transform: rotate(-2.5deg) scale(1); }
+            50%      { opacity: 1;    transform: rotate(-2.5deg) scale(1.04); }
         }
 
         .menu-buttons {
@@ -384,7 +393,7 @@
     <div id="screen-menu" class="screen">
         <div>
             <h1>КОШКИ-МЫШКИ</h1>
-            <p class="subtitle">Чердак ждёт. Выбери, за кого играть</p>
+            <p class="subtitle">Игра придумана Викой (КВК)</p>
         </div>
         <div class="menu-bottom">
             <div id="cat-picker" class="cat-picker" aria-label="Выбор кошки"></div>

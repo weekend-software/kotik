@@ -96,6 +96,46 @@ function createPlankTexture() {
     return tex;
 }
 
+// Обои для фронтальных стен (z = ±4): тёплые вертикальные полоски в духе
+// старых обоев + мелкое «бумажное» зерно. Тайл 256px ≈ 1 метр стены,
+// шаг полос ≈ 25 см. Детерминированный ГПСЧ — как у текстуры досок пола.
+function createWallpaperTexture() {
+    const rand = mulberry32(4321);
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const g = c.getContext('2d');
+
+    g.fillStyle = '#8f7d5c'; // тёплый бежевый фон
+    g.fillRect(0, 0, 256, 256);
+
+    // Полосы с шагом 64px: светлая широкая + узкая тёмная акцентная
+    for (let i = 0; i < 4; i++) {
+        const x = i * 64;
+        g.fillStyle = 'rgba(167, 146, 105, 0.55)';
+        g.fillRect(x + 8, 0, 30, 256);
+        g.fillStyle = 'rgba(92, 76, 50, 0.5)';
+        g.fillRect(x + 46, 0, 6, 256);
+    }
+
+    // Мелкое зерно «поживших обоев»
+    for (let i = 0; i < 1200; i++) {
+        const a = 0.03 + rand() * 0.05;
+        g.fillStyle = rand() < 0.5
+            ? `rgba(30, 22, 12, ${a.toFixed(3)})`
+            : `rgba(232, 216, 182, ${a.toFixed(3)})`;
+        g.fillRect(rand() * 256, rand() * 256, 1 + rand() * 2, 1);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(8, 2.6); // стена 8м × 2.6м: тайл ≈ 1м
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+}
+
 // ---------------------------------------------------------------------------
 // Чердак: пол, стены, крыша, стропила, окно
 // ---------------------------------------------------------------------------
@@ -121,16 +161,31 @@ export function createAttic() {
     floor.receiveShadow = true;
     attic.add(floor);
 
-    // Стены z = ±4
+    // Стены z = ±4 — фронтальные (смотрят на игрока в обоих режимах):
+    // обои в полоску вместо гладкой доски
     const wallGeo = new THREE.PlaneGeometry(HALF * 2, EAVE_Y);
-    const wallBack = new THREE.Mesh(wallGeo, wallMat);
+    const wallpaperMat = new THREE.MeshLambertMaterial({ map: createWallpaperTexture() });
+    const wallBack = new THREE.Mesh(wallGeo, wallpaperMat);
     wallBack.position.set(0, EAVE_Y / 2, -HALF);
     wallBack.receiveShadow = true;
-    const wallFront = new THREE.Mesh(wallGeo, wallMat);
+    const wallFront = new THREE.Mesh(wallGeo, wallpaperMat);
     wallFront.position.set(0, EAVE_Y / 2, HALF);
     wallFront.rotation.y = Math.PI;
     wallFront.receiveShadow = true;
     attic.add(wallBack, wallFront);
+
+    // Плинтусы: крашеные доски по низу обеих фронтальных стен. Конфликтов нет:
+    // коробки у стены z=-4 стоят от z≈-3.8, блюдце сыра у z=+4 — от z≈3.85,
+    // паучья паутина в углу начинается выше y=1.1
+    const plinthMat = lambert(0xd9cba6);
+    const plinthGeo = new THREE.BoxGeometry(HALF * 2, 0.18, 0.045);
+    for (const zs of [-1, 1]) {
+        const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+        plinth.position.set(0, 0.09, zs * (HALF - 0.0225));
+        plinth.castShadow = true;
+        plinth.receiveShadow = true;
+        attic.add(plinth);
+    }
 
     // Фронтоны (треугольные части стен x = ±4 над стеной)
     const gableShape = new THREE.Shape();
