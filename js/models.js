@@ -269,6 +269,291 @@ export function createBoxes() {
 }
 
 // ---------------------------------------------------------------------------
+// Безделушка у стены с окном (x = -4): тумбочка, стопка книг, торшер,
+// велосипед, вешалка с шубами. Всё стоит между стеной и самой левой
+// дорожкой игры (x = -1.2), на логику не влияет.
+// ---------------------------------------------------------------------------
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+// Цилиндр-«труба» между двумя точками — рама велосипеда, крючки вешалки.
+function tubeBetween(from, to, r, mat) {
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const len = dir.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6), mat);
+    m.position.copy(from).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(UP, dir.clone().normalize());
+    return m;
+}
+
+function makeNightstand() {
+    const g = new THREE.Group();
+    const woodMat = lambert(0x6e5233);
+    const frontMat = lambert(0x7a5c3a);
+    const topMat = lambert(0x5f472e);
+    const knobMat = lambert(0xb08d3f);
+
+    // Четыре ножки
+    const legGeo = new THREE.BoxGeometry(0.05, 0.08, 0.05);
+    for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+            const leg = new THREE.Mesh(legGeo, woodMat);
+            leg.position.set(sx * 0.17, 0.04, sz * 0.23);
+            g.add(leg);
+        }
+    }
+    // Корпус и столешница (чуть шире корпуса)
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.54, 0.55), woodMat);
+    body.position.y = 0.35;
+    g.add(body);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.59), topMat);
+    top.position.y = 0.64;
+    g.add(top);
+
+    // Два ящика-фронта с латунными ручками, выступают в комнату (+x)
+    for (const y of [0.22, 0.47]) {
+        const front = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.2, 0.47), frontMat);
+        front.position.set(0.225, y, 0);
+        g.add(front);
+        const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 6), knobMat);
+        knob.rotation.z = Math.PI / 2;
+        knob.position.set(0.25, y, 0);
+        g.add(knob);
+    }
+    return g;
+}
+
+// Стопка книг: цвета и «растрёпанность» стопки захардкожены — стопка одинакова между запусками
+const BOOK_COLORS = [0x9c4a38, 0x4a6b52, 0x8a6a45, 0x54677e, 0xa08050];
+const BOOK_JITTER = [
+    { rot: 0.10, dx: 0.00, dz: 0.01 },
+    { rot: -0.18, dx: 0.02, dz: -0.01 },
+    { rot: 0.06, dx: -0.01, dz: 0.02 },
+    { rot: -0.10, dx: 0.01, dz: 0.00 },
+    { rot: 0.22, dx: -0.02, dz: -0.02 },
+];
+
+function makeBookStack() {
+    const g = new THREE.Group();
+    const geo = new THREE.BoxGeometry(0.22, 0.045, 0.30);
+    BOOK_COLORS.forEach((color, i) => {
+        const j = BOOK_JITTER[i];
+        const book = new THREE.Mesh(geo, lambert(color));
+        book.position.set(j.dx, 0.0225 + i * 0.047, j.dz);
+        book.rotation.y = j.rot;
+        g.add(book);
+    });
+    return g;
+}
+
+function makeFloorLamp() {
+    const g = new THREE.Group();
+    const metalMat = lambert(0x35353c);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.04, 10), metalMat);
+    base.position.y = 0.02;
+    g.add(base);
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.45, 6), metalMat);
+    pole.position.y = 0.765;
+    g.add(pole);
+
+    // Абажур — открытый усечённый конус, слегка «светится» изнутри
+    const shade = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.13, 0.21, 0.28, 9, 1, true),
+        lambert(0xe8d5a8, { emissive: 0x57431e, side: THREE.DoubleSide })
+    );
+    shade.position.y = 1.55;
+    g.add(shade);
+
+    // Лампочка — просто светящийся шарик без затенения
+    const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045, 6, 5),
+        new THREE.MeshBasicMaterial({ color: 0xffe9b8 })
+    );
+    bulb.position.y = 1.5;
+    g.add(bulb);
+
+    // Мягкий тёплый свет без теней — уютное пятно у стены
+    const light = new THREE.PointLight(0xffd9a0, 2.2, 4.2, 2);
+    light.position.y = 1.5;
+    g.add(light);
+
+    return g;
+}
+
+function makeBicycle() {
+    const g = new THREE.Group();
+    const frameMat = lambert(0xa8452f);
+    const tireMat = lambert(0x26262a);
+    const metalMat = lambert(0xb9bcc4);
+    const darkMat = lambert(0x2e2a26);
+
+    const WHEEL_R = 0.32;
+    const WHEEL_Z = 0.52; // полуколёсная база: колёса на z = ±WHEEL_Z
+
+    // Колёса: шина-торус в плоскости Y-Z (ось вдоль x) + 3 спицы-диаметра + ступица
+    const tireGeo = new THREE.TorusGeometry(WHEEL_R, 0.03, 6, 14);
+    const spokeGeo = new THREE.CylinderGeometry(0.006, 0.006, WHEEL_R * 2 - 0.06, 4);
+    const hubGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.07, 6);
+    for (const sz of [-1, 1]) {
+        const wheel = new THREE.Group();
+        wheel.position.set(0, WHEEL_R, sz * WHEEL_Z);
+        const tire = new THREE.Mesh(tireGeo, tireMat);
+        tire.rotation.y = Math.PI / 2;
+        wheel.add(tire);
+        for (const a of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+            const spoke = new THREE.Mesh(spokeGeo, metalMat);
+            spoke.rotation.x = a;
+            wheel.add(spoke);
+        }
+        const hub = new THREE.Mesh(hubGeo, metalMat);
+        hub.rotation.z = Math.PI / 2;
+        wheel.add(hub);
+        g.add(wheel);
+    }
+
+    // Рама — ромб в плоскости Y-Z
+    const R = new THREE.Vector3(0, WHEEL_R, -WHEEL_Z); // задняя ось
+    const F = new THREE.Vector3(0, WHEEL_R, WHEEL_Z);  // передняя ось
+    const B = new THREE.Vector3(0, 0.30, -0.06);       // каретка (педали)
+    const S = new THREE.Vector3(0, 0.82, -0.24);       // подседельный узел
+    const H = new THREE.Vector3(0, 0.84, 0.40);       // рулевая колонка
+    g.add(tubeBetween(R, B, 0.022, frameMat)); // перо рамы
+    g.add(tubeBetween(R, S, 0.022, frameMat)); // подседельная диагональ
+    g.add(tubeBetween(B, S, 0.022, frameMat)); // подседельная труба
+    g.add(tubeBetween(B, H, 0.022, frameMat)); // нижняя труба
+    g.add(tubeBetween(S, H, 0.022, frameMat)); // рулевая труба (top tube)
+    g.add(tubeBetween(F, H, 0.020, frameMat)); // вилка
+
+    // Седло: штырь + само седло
+    g.add(tubeBetween(S, new THREE.Vector3(0, 0.92, -0.26), 0.015, metalMat));
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.035, 0.24), darkMat);
+    saddle.position.set(0, 0.94, -0.26);
+    g.add(saddle);
+
+    // Руль: шток + поперечина с ручками
+    g.add(tubeBetween(H, new THREE.Vector3(0, 0.95, 0.42), 0.016, metalMat));
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.44, 6), metalMat);
+    bar.rotation.z = Math.PI / 2;
+    bar.position.set(0, 0.95, 0.42);
+    g.add(bar);
+    for (const sx of [-1, 1]) {
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 6), darkMat);
+        grip.rotation.z = Math.PI / 2;
+        grip.position.set(sx * 0.19, 0.95, 0.42);
+        g.add(grip);
+    }
+
+    // Педали на кривошипных шатунах
+    const crankAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6), metalMat);
+    crankAxle.rotation.z = Math.PI / 2;
+    crankAxle.position.copy(B);
+    g.add(crankAxle);
+    const pedalGeo = new THREE.BoxGeometry(0.05, 0.02, 0.09);
+    for (const p of [
+        new THREE.Vector3(0.08, 0.23, 0.01),
+        new THREE.Vector3(-0.08, 0.37, -0.13),
+    ]) {
+        g.add(tubeBetween(B, p, 0.010, metalMat)); // шатун
+        const pedal = new THREE.Mesh(pedalGeo, darkMat);
+        pedal.position.copy(p);
+        g.add(pedal);
+    }
+
+    return g;
+}
+
+function makeCoatRack() {
+    const g = new THREE.Group();
+    const woodMat = lambert(0x4a3a28);
+    const hookMat = lambert(0x8a8a92);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 0.05, 9), woodMat);
+    base.position.y = 0.025;
+    g.add(base);
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 1.70, 7), woodMat);
+    pole.position.y = 0.90;
+    g.add(pole);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), woodMat);
+    finial.position.y = 1.78;
+    g.add(finial);
+
+    // Четыре крючка на верхушке (угол 0 = +x в комнату, 90° = +z, 180° = к стене, 270° = -z)
+    for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        const dx = Math.cos(a);
+        const dz = Math.sin(a);
+        g.add(tubeBetween(
+            new THREE.Vector3(dx * 0.02, 1.60, dz * 0.02),
+            new THREE.Vector3(dx * 0.16, 1.68, dz * 0.16),
+            0.012, hookMat));
+    }
+
+    // Шубы висят на трёх крючках; тот, что у стены, остаётся пустым
+    const COATS = [
+        { a: 0, color: 0x5a4230, collar: 0x9a8468 },
+        { a: Math.PI / 2, color: 0x6e6862, collar: 0xcfc8bc },
+        { a: (3 * Math.PI) / 2, color: 0x38332e, collar: 0xd9d2c4 },
+    ];
+    for (const c of COATS) {
+        const cx = Math.cos(c.a) * 0.12;
+        const cz = Math.sin(c.a) * 0.12;
+        // Свободно висящее пальто — расширяющийся вниз конус без торцов
+        const coat = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.05, 0.16, 0.85, 7, 1, true),
+            lambert(c.color, { side: THREE.DoubleSide })
+        );
+        coat.position.set(cx, 1.18, cz);
+        g.add(coat);
+        // Воротник-«шубка»
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.022, 5, 8), lambert(c.collar));
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(cx, 1.585, cz);
+        g.add(collar);
+    }
+
+    return g;
+}
+
+// Все вещи у стены с окном одним групповым объектом; порядок расстановки вдоль стены:
+// тумбочка под окном (z = -1), книги, торшер, велосипед у стены, вешалка у переднего угла.
+export function createWallDecor() {
+    const decor = new THREE.Group();
+
+    const nightstand = makeNightstand();
+    nightstand.position.set(-3.74, 0, -1.0);
+    decor.add(nightstand);
+
+    const books = makeBookStack();
+    books.position.set(-3.68, 0, 0.1);
+    decor.add(books);
+
+    const lamp = makeFloorLamp();
+    lamp.position.set(-3.72, 0, 0.75);
+    decor.add(lamp);
+
+    const bike = makeBicycle();
+    bike.position.set(-3.66, 0, 2.0);
+    bike.rotation.z = 0.08; // прислонён к стене
+    decor.add(bike);
+
+    const rack = makeCoatRack();
+    rack.position.set(-3.70, 0, 3.1);
+    decor.add(rack);
+
+    decor.traverse((o) => {
+        if (o.isMesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+        }
+    });
+
+    return decor;
+}
+
+// ---------------------------------------------------------------------------
 // Кошка: сидит лицом к -z (к коробкам). Idle — иногда «облизывает лапу».
 // ---------------------------------------------------------------------------
 

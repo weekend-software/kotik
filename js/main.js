@@ -1,6 +1,6 @@
 // Точка входа: рендерер, сцена чердака, менеджер экранов, камеры, игровой цикл.
 import * as THREE from 'three';
-import { createAttic, createLights, createBoxes, createCat, createMice, createCheese } from './models.js';
+import { createAttic, createLights, createBoxes, createWallDecor, createCat, createMice, createCheese } from './models.js';
 import { createCatMode } from './cat-game.js';
 import { initAudio, playClick } from './audio.js';
 
@@ -23,6 +23,7 @@ document.body.appendChild(renderer.domElement);
 scene.add(createLights());
 scene.add(createAttic());
 scene.add(createBoxes());
+scene.add(createWallDecor());
 
 const cat = createCat();
 scene.add(cat.group);
