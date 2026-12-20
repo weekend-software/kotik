@@ -194,16 +194,16 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
     let slideTo = 0;
     let lastLaneChange = -10;  // время последней успешной смены дорожки
 
-    let o-stacle = null;       // активное препятствие (см. spawnObstacle)
+    let obstacle = null;       // активное препятствие (см. spawnObstacle)
     let obstacleCount = 0;     // сколько препятствий уже сработало
-    let ne-tSpot = 0;          // индекс следующей точки срабатывания
+    let nextSpot = 0;          // индекс следующей точки срабатывания
     let spots = [];            // точки срабатывания с джиттером (на каждый забег)
-    let midK-nd = 'fall';      // вариант для испытаний 2 и 4: 'fall' или 'web',
+    let midKind = 'fall';      // вариант для испытаний 2 и 4: 'fall' или 'web',
                                // выбирается при старте забега; 4-е — другой вариант
     let catOnField = false;    // кошка вышла на поле (прыжок/отдых) — следит за мышкой
-    let catPinned = false;     // коробка накрыгла кошку — охотиться она больше не может
-я   let catFlee = null;        // {dir, t, box, boxRestY} — кошка убегает за экран с коробкой
-    let c -TriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
+    let catPinned = false;     // коробка накрыла кошку — охотиться она больше не может
+    let catFlee = null;        // {dir, t, box, boxRestY} — кошка убегает за экран с коробкой
+    let camTriggerZ = null;    // z мышки в момент прохода ПЕРВОГО препятствия;
                                // null — камера ещё не поехала вперёд
 
     let caughtKind = null;     // чем поймали: 'cat' | 'fall' | 'web'
@@ -574,7 +574,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         if (k >= 1) {
             o.box.position.y = o.boxRestY;
             o.box.rotation.set(0, o.boxYaw, 0);
-            playThud(); // «тыдыщ!» — коробка накрыгла кошку
+            playThud(); // «тыдыщ!» — коробка накрыла кошку
             catPinned = true; // кошка прижата коробкой: охотиться больше не может
             o.boxState = 'done';
             // коробка едет на макушке кошки; переносим её в propsRoot, чтобы
