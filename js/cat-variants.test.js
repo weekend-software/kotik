@@ -35,14 +35,20 @@ test('Карамелька — текущая рыжая: окрасы не из
     assert.equal(byId('karamelka').fluffy, undefined);  // без пучков
 });
 
-test('Феликс — такседо: чёрное тело, белые только пятачок/лапы/хвост, контрастные глаза', () => {
+test('Феликс — такседо: чёрное тело, белые только пятачок/лапы/хвост, жёлтые глаза', () => {
     const f = byId('felix');
     assert.ok(lum(f.fur) < 0.25, `тело чёрное, lum=${lum(f.fur).toFixed(3)}`);
     assert.equal(f.belly, undefined, 'отдельного цвета груди больше нет: всё тело однотонно чёрное');
     assert.ok(lum(f.lightFur) > 0.8, `пятачок/лапы/кончик хвоста белые`);
-    // глаза обязаны контрастировать с чёрной шерстью (иначе их не видно)
+    // глаза жёлтые и контрастируют с чёрной шерстью (иначе их не видно)
     assert.ok(f.eyes !== undefined && lum(f.eyes) - lum(f.fur) > 0.3,
         `глаза контрастны шерсти: eyes lum=${f.eyes === undefined ? '—' : lum(f.eyes).toFixed(3)}`);
+    const [r, g, b] = [(f.eyes >> 16) & 255, (f.eyes >> 8) & 255, f.eyes & 255];
+    assert.ok(r > 200 && g > 170 && b < 120, `глаза жёлтые: rgb(${r}, ${g}, ${b})`);
+    // глаза не выпученные: сжаты по z и посажены в череп
+    assert.ok(f.eyeFlatten !== undefined && f.eyeFlatten < 1 && f.eyeFlatten >= 0.4,
+        `глаза сплюснуты: eyeFlatten=${f.eyeFlatten}`);
+    assert.ok(f.eyeSink !== undefined && f.eyeSink > 0, `глаза посажены глубже: eyeSink=${f.eyeSink}`);
     assert.match(f.desc, /такседо/i);
     assert.ok(!f.fluffy, 'такседо не «пушистая» — пучки не нужны');
 });

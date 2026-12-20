@@ -994,10 +994,16 @@ export function createCat(variant = DEFAULT_CAT) {
     nose.position.set(0, 0.06, -0.215);
     head.add(nose);
 
+    const eyes = [];
     for (const sx of [-1, 1]) {
+        // Форма глаз настраивается вариантом (cat-variants.js): eyeFlatten —
+        // сжатие по z, eyeSink — посадка в череп. У большинства кошек
+        // дефолт (1 и 0) — шары, выступающие на полшара
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), darkMat);
-        eye.position.set(sx * 0.075, 0.14, -0.14);
+        eye.position.set(sx * 0.075, 0.14, -0.14 + (variant.eyeSink ?? 0));
+        eye.scale.z = variant.eyeFlatten ?? 1;
         head.add(eye);
+        eyes.push(eye);
 
         const ear = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 4), furMat);
         ear.position.set(sx * 0.1, 0.24, 0.01);
@@ -1143,6 +1149,10 @@ export function createCat(variant = DEFAULT_CAT) {
         furMat.color.setHex(v.fur);
         lightFurMat.color.setHex(v.lightFur);
         darkMat.color.setHex(v.eyes ?? 0x241a10);
+        for (const e of eyes) {
+            e.scale.z = v.eyeFlatten ?? 1;
+            e.position.z = -0.14 + (v.eyeSink ?? 0);
+        }
         for (const t of fluff) t.visible = !!v.fluffy;
     }
 
