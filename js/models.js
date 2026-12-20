@@ -292,13 +292,13 @@ export function createAttic() {
     wallShape.lineTo(HALF, EAVE_Y);
     wallShape.lineTo(-HALF, EAVE_Y);
     wallShape.closePath();
-    // Дверной проём 0.9×2.05: локальный x∈[0.35, 1.25] → мир z∈[0.35, 1.25].
+    // Дверной проём 0.9×2.05 по центру стены: локальный x∈[-0.45, 0.45] → мир z∈[-0.45, 0.45].
     // Отверстие: winding обратный (CW); за проёмом — тёмный фон сцены (стена односторонняя)
     const doorHole = new THREE.Path();
-    doorHole.moveTo(0.35, 0);
-    doorHole.lineTo(0.35, 2.05);
-    doorHole.lineTo(1.25, 2.05);
-    doorHole.lineTo(1.25, 0);
+    doorHole.moveTo(-0.45, 0);
+    doorHole.lineTo(-0.45, 2.05);
+    doorHole.lineTo(0.45, 2.05);
+    doorHole.lineTo(0.45, 0);
     doorHole.closePath();
     wallShape.holes.push(doorHole);
     // UV ShapeGeometry — в метрах; клон обоев с repeat(1,1): тайл 1м, как у фронтальных стен
@@ -312,7 +312,7 @@ export function createAttic() {
 
     // Рамка проёма: косяки и перемычка — тёмное дерево, как у оконной рамы
     const jambGeo = new THREE.BoxGeometry(0.09, 2.05, 0.09);
-    for (const dz of [0.305, 1.295]) {
+    for (const dz of [-0.495, 0.495]) {
         const jamb = new THREE.Mesh(jambGeo, frameMat);
         jamb.position.set(3.955, 1.025, dz);
         jamb.castShadow = true;
@@ -320,15 +320,15 @@ export function createAttic() {
         attic.add(jamb);
     }
     const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 1.08), frameMat);
-    lintel.position.set(3.955, 2.095, 0.8);
+    lintel.position.set(3.955, 2.095, 0);
     lintel.castShadow = true;
     lintel.receiveShadow = true;
     attic.add(lintel);
 
-    // Полотно двери: петля на косяке A (z=0.37), приоткрыта на ~25° (-0.44 рад) в комнату;
+    // Полотно двери: петля на косяке A (z=-0.43), приоткрыта на ~25° (-0.44 рад) в комнату;
     // свободный край уходит в -x. Цвета — как у тумбочки (дерево + латунь)
     const hinge = new THREE.Group();
-    hinge.position.set(3.955, 0, 0.37);
+    hinge.position.set(3.955, 0, -0.43);
     hinge.rotation.y = -0.44;
     const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.96, 0.86), lambert(0x7a5c3a));
     leaf.position.set(0, 1.01, 0.43);
