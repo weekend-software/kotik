@@ -48,6 +48,12 @@ const CAT_FUSE = 2.0;              // предупреждение: ~2 с миг
 const CAT_LEAP_TIME = 0.5;         // длительность полёта кошки
 const CAT_CATCH_RADIUS = 0.5;      // радиус «кошка приземлилась на мышку»
 const CAT_RESOLVE_AHEAD = 0.8;     // мышка прошла точку на столько — препятствие разрулено
+// «Рулетка» зоны: в fuse круг перескакивает между дорожками слева направо
+// (1-2-3, 1-2-3, ...), замедляясь, и на CAT_SWEEP_LOCK секунд до прыжка
+// фиксируется на дорожке, куда кошка действительно прыгнет.
+const CAT_SWEEP_LOCK = 0.5;        // сколько секунд зона стоит на целевой дорожке
+const CAT_SWEEP_STEP0 = 0.12;      // длительность первого шага рулетки, с
+const CAT_SWEEP_SLOW = 1.3;        // каждый следующий шаг длиннее предыдущего во столько раз
 
 // Падение вещи: общий красный прямоугольник на дорожке мышки и одной смежной;
 // вещь падает так, чтобы накрыть обе дорожки: высокая (торшер, вешалка) падает
@@ -64,7 +70,8 @@ const PROP_KINDS = ['box', 'lamp', 'rack', 'books'];
 
 // Паутина: красные круги на дорожке мышки и на одной случайной другой; два паука
 // одновременно спускаются по ниткам, плетут паутину на обоих кругах и убираются.
-// В паутине — проигрыш.
+// Сплетённая паутина не исчезает: после того как мышка прошла зону, она остаётся
+// лежать на полу до конца попытки. В паутине — проигрыш.
 const WEB_FUSE = 1.5;              // предупреждение до спуска пауков
 const WEB_DESCENT = 0.7;           // длительность спуска паука по нитке
 const WEB_RADIUS = 0.45;           // радиус паутины = радиус опасной зоны
@@ -72,7 +79,6 @@ const WEB_AHEAD = 0.7;             // на сколько метров впер�
 const WEB_SPIN_TIME = 0.3;         // «сплетение» паутины (появление с ростом)
 const WEB_ASCENT = 0.7;            // подъём паука по нитке после работы
 const WEB_THREAD_TOP = 3.1;        // верх нитки, по которой спускается паук
-const WEB_TIMEOUT = 14;            // запасной таймер очистки препятствия
 
 const CAUGHT_DELAY = 0.9;          // пауза от поимки до экрана результата
 const CAUGHT_FLIP = 0.4;           // длительность переворота мышки на спину
@@ -85,6 +91,25 @@ const LOSE_TEXT = {
     web: ['Мышка запуталась в паутине!',
           'Паук сплёл паутину прямо на дорожке — мышка в ней застряла.'],
 };
+
+// «Рулетка» дорожек для зоны кошачьего прыжка: список шагов {start, end, lane} —
+// круг перескакивает между дорожками слева направо, каждый шаг длиннее
+// предыдущего (темп замедляется); последний шаг фиксирует целевую дорожку
+// на CAT_SWEEP_LOCK секунд до прыжка.
+function buildCatSweep(targetLane) {
+    const steps = [];
+    const lockAt = CAT_FUSE - CAT_SWEEP_LOCK;
+    let t = 0;
+    let i = 0;
+    while (t < lockAt) {
+        const d = Math.min(CAT_SWEEP_STEP0 * Math.pow(CAT_SWEEP_SLOW, i), lockAt - t);
+        steps.push({ start: t, end: t + d, lane: i % 3 });
+        t += d;
+        i += 1;
+    }
+    steps.push({ start: lockAt, end: CAT_FUSE, lane: targetLane });
+    return steps;
+}
 
 export function createMouseMode({ scene, cat, decorMice, boxes }) {
     // --- DOM ---
@@ -269,10 +294,11 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         const kind = pickKind();
         const mz = mouse.position.z;
         if (kind === 'cat') {
-            // Круг — в точке, где мышка окажется через CAT_FUSE секунд
+            // Круг — в точке, где мышка окажется через CAT_FUSE секунд; в fuse
+            // «рулетка» переносит его между дорожками, в конце фиксируется здесь
             const circle = makeHighlightCircle(CAT_CATCH_RADIUS);
             const target = { x: LANES[lane], z: mz + MOUSE_SPEED * CAT_FUSE };
-            circle.position.set(target.x, 0.015, target.z);
+            circle.position.set(LANES[0], 0.015, target.z); // рулетка стартует с левой дорожки
             obstacleRoot.add(circle);
             // Если кошка уже отдыхает на поле (видна) — прыгает оттуда;
             // иначе взлетит из-за кадра (из-за спины камеры), в фазе leap.
@@ -280,7 +306,8 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             obstacle = {
                 kind, phase: 'fuse', t: 0, tTotal: 0, target,
                 from: onScreen ? { x: cat.group.position.x, z: cat.group.position.z } : null,
-                visuals: [circle], circle, leapH: 0, leapTime: CAT_LEAP_TIME, landSquash: -1,
+                visuals: [circle], circle, sweep: buildCatSweep(lane),
+                leapH: 0, leapTime: CAT_LEAP_TIME, landSquash: -1,
             };
         } else if (kind === 'fall') {
             // Прямоугольник: дорожка мышки + одна смежная (для крайней дорожки
@@ -357,6 +384,20 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
         const o = obstacle;
         if (o.phase === 'fuse') {
             pulseHighlight(o.circle, 0.4);
+            // «Рулетка»: круг перескакивает между дорожками слева направо,
+            // темп замедляется, последние CAT_SWEEP_LOCK секунд стоит на
+            // дорожке, куда кошка действительно прыгнет
+            const steps = o.sweep;
+            let si = steps.length - 1;
+            for (let j = 0; j < steps.length; j++) {
+                if (o.t < steps[j].end) { si = j; break; }
+            }
+            const cur = steps[si];
+            const fromX = si > 0 ? LANES[steps[si - 1].lane] : LANES[cur.lane];
+            const glide = Math.min(0.09, (cur.end - cur.start) * 0.5);
+            const k = glide > 1e-6 ? THREE.MathUtils.clamp((o.t - cur.start) / glide, 0, 1) : 1;
+            const e = k * k * (3 - 2 * k); // smoothstep — быстрый сдвиг, затем удержание
+            o.circle.position.x = fromX + (LANES[cur.lane] - fromX) * e;
             if (o.from) {
                 // кошка уже на поле: смотрит на круг и приседает перед броском
                 catFace(o.target.x, o.target.z);
@@ -606,7 +647,7 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
             }
             return;
         }
-        // linger: паутина на земле — опасность, пока мышка не прошла
+        // linger: паутина на земле — опасность, пока мышка не прошла зону
         for (let i = 0; i < 2; i++) {
             if (!o.spun[i]) continue;
             const w = i === 0 ? o.w1 : o.w2;
@@ -615,9 +656,16 @@ export function createMouseMode({ scene, cat, decorMice, boxes }) {
                 return;
             }
         }
-        // мышка прошла паутину (или запасной таймер) — убираем: она уже позади
-        if (mouse.position.z > Math.max(o.w1.z, o.w2.z) + WEB_RADIUS + 0.3 ||
-            o.tTotal > WEB_TIMEOUT) {
+        // мышка прошла паутину: она не исчезает — переносим её в propsRoot,
+        // чтобы лежала до конца попытки (как упавшие вещи)
+        if (mouse.position.z > Math.max(o.w1.z, o.w2.z) + WEB_RADIUS + 0.3) {
+            for (const web of o.webs) {
+                if (!web) continue;
+                obstacleRoot.remove(web);
+                propsRoot.add(web);
+                const vi = o.visuals.indexOf(web);
+                if (vi >= 0) o.visuals.splice(vi, 1);
+            }
             clearObstacle();
         }
     }

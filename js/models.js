@@ -573,8 +573,25 @@ function makeSingleBox() {
 
 export function createFallingProp(kind) {
     let g;
-    if (kind === 'lamp') g = makeFloorLamp();
-    else if (kind === 'rack') g = makeCoatRack();
+    if (kind === 'lamp') {
+        g = makeFloorLamp();
+        // Упавшая лампа не светится: убираем источник света, лампочку и абажур
+        // делаем не светящимися. Стоячий торшер создаётся отдельно в
+        // createWallDecor и продолжает светить.
+        for (const o of [...g.children]) {
+            if (o.isPointLight) g.remove(o);
+        }
+        g.traverse((o) => {
+            if (!o.isMesh || !o.material) return;
+            if (o.material.isMeshBasicMaterial) {
+                // MeshBasicMaterial всегда «ярко светится» — заменяем на матовую
+                o.material.dispose();
+                o.material = new THREE.MeshLambertMaterial({ color: 0x8a8378 });
+            } else if (o.material.emissive) {
+                o.material.emissive.setHex(0x000000); // абажур
+            }
+        });
+    } else if (kind === 'rack') g = makeCoatRack();
     else if (kind === 'books') g = makeBookStack();
     else g = makeSingleBox();
     g.traverse((o) => {
