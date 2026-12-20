@@ -5,6 +5,7 @@ import { createCatMode } from './cat-game.js';
 import { createMouseMode } from './mouse-game.js';
 import { initAudio, playClick } from './audio.js';
 import { startMusic, stopMusic } from './music.js';
+import { CAT_VARIANTS } from './cat-variants.js';
 
 // --- Рендерер / сцена / камера ---
 const scene = new THREE.Scene();
@@ -138,6 +139,26 @@ function onButton(fn) {
 
 document.getElementById('btn-cat').addEventListener('click', onButton(startCatGame));
 document.getElementById('btn-mouse').addEventListener('click', onButton(startMouseGame));
+
+// Выбор кошки: чипы генерируются из данных каталога (cat-variants.js).
+// Клик перекрашивает общую модель кошки — её используют оба режима,
+// так что выбранный окрас виден и за кошку, и в погоне режима мышки.
+const catPicker = document.getElementById('cat-picker');
+for (const v of CAT_VARIANTS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'cat-chip' + (v === CAT_VARIANTS[0] ? ' selected' : '');
+    chip.title = v.desc;
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = '#' + v.fur.toString(16).padStart(6, '0');
+    chip.append(swatch, document.createTextNode(v.name));
+    chip.addEventListener('click', onButton(() => {
+        cat.setVariant(v);
+        for (const c of catPicker.children) c.classList.toggle('selected', c === chip);
+    }));
+    catPicker.appendChild(chip);
+}
 document.getElementById('btn-back').addEventListener('click', onButton(showMenu));
 document.getElementById('btn-mouse-back').addEventListener('click', onButton(() => {
     mouseGame.stop();

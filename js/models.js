@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { rollMouseVariant } from './mouse-variants.js';
+import { DEFAULT_CAT } from './cat-variants.js';
 
 // ---------------------------------------------------------------------------
 // Утилиты
@@ -896,14 +897,18 @@ export function createSpiderWeb() {
 // Кошка: сидит лицом к -z (к коробкам). Idle — иногда «облизывает лапу».
 // ---------------------------------------------------------------------------
 
-export function createCat() {
+// Кошка с выбором окраса (см. cat-variants.js): createCat(variant) строит
+// модель под конкретную кошкацию; setVariant(variant) перекрашивает уже
+// созданную модель на лету (материалы общие, пучки «пушистости» создаются
+// сразу и переключаются видимостью — геометрия не пересоздаётся).
+export function createCat(variant = DEFAULT_CAT) {
     const group = new THREE.Group();
     group.position.set(0, 0, 2.0);
     group.scale.setScalar(0.9);
 
-    const furMat = lambert(0xd08a45);
-    const lightFurMat = lambert(0xecd9b8);
-    const darkMat = lambert(0x241a10);
+    const furMat = lambert(variant.fur);
+    const lightFurMat = lambert(variant.lightFur);
+    const darkMat = lambert(variant.eyes ?? 0x241a10);
     const pinkMat = lambert(0xd98f8f);
 
     // Задняя часть (округлое «седалище»)
@@ -978,6 +983,29 @@ export function createCat() {
     tailTip.position.copy(tailCurve.getPoint(1));
     tailGroup.add(tailTip);
     group.add(tailGroup);
+
+    // Пучки «пушистости» для очень пушистых кошек (Бася): щёчки, грива и
+    // puff на хвосте. Создаются сразу (видимость переключает setVariant),
+    // у остальных кошек скрыты. Верх габаритов кошки не поднимают: самая
+    // высокая точка — череп, иначе геометрия коробки на кошку не поехала бы.
+    const fluff = [];
+    for (const sx of [-1, 1]) {
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), furMat);
+        cheek.scale.set(1, 0.85, 1.05);
+        cheek.position.set(sx * 0.14, 0.03, -0.04);
+        head.add(cheek);
+        fluff.push(cheek);
+    }
+    const mane = new THREE.Mesh(new THREE.SphereGeometry(0.13, 7, 6), furMat);
+    mane.scale.set(1.15, 1, 0.75);
+    mane.position.set(0, 0.52, -0.19);
+    group.add(mane);
+    fluff.push(mane);
+    const tailPuff = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), lightFurMat);
+    tailPuff.position.copy(tailCurve.getPoint(0.72));
+    tailGroup.add(tailPuff);
+    fluff.push(tailPuff);
+    for (const t of fluff) t.visible = !!variant.fluffy;
 
     group.traverse((o) => {
         if (o.isMesh) {
@@ -1054,7 +1082,16 @@ export function createCat() {
         head.rotation.x = -0.28 * e;   // голова клонится к лапе
     }
 
-    return { group, update, pounce, reset };
+    // Перекраска на лету: материалы общие, поэтому достаточно поменять цвета
+    // у четырёх материалов и видимость пучков
+    function setVariant(v) {
+        furMat.color.setHex(v.fur);
+        lightFurMat.color.setHex(v.lightFur);
+        darkMat.color.setHex(v.eyes ?? 0x241a10);
+        for (const t of fluff) t.visible = !!v.fluffy;
+    }
+
+    return { group, update, pounce, reset, setVariant };
 }
 
 // ---------------------------------------------------------------------------

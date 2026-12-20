@@ -78,6 +78,53 @@
         #btn-cat { background: linear-gradient(160deg, #f0a35e, #d97f32); }
         #btn-mouse { background: linear-gradient(160deg, #b9c0cc, #8a93a3); }
 
+        /* ---- Выбор кошки над кнопкой «Играть за кошку» ---- */
+        .menu-bottom {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 18px;
+        }
+
+        .cat-picker {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .cat-chip {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 14px;
+            font-family: inherit;
+            font-size: 15px;
+            color: #f5e9d3;
+            background: rgba(245, 233, 211, 0.10);
+            border: 1px solid rgba(245, 233, 211, 0.35);
+            border-radius: 999px;
+            cursor: pointer;
+            transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+        }
+
+        .cat-chip:hover { background: rgba(245, 233, 211, 0.22); transform: translateY(-2px); }
+        .cat-chip:active { transform: translateY(0); }
+
+        .cat-chip .swatch {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            border: 1px solid rgba(245, 233, 211, 0.55);
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+        }
+
+        .cat-chip.selected {
+            background: rgba(240, 163, 94, 0.28);
+            border-color: #f0a35e;
+            box-shadow: 0 0 12px rgba(240, 163, 94, 0.35);
+        }
+
         /* ---- Заглушка режима ---- */
         #screen-placeholder {
             justify-content: center;
@@ -339,9 +386,12 @@
             <h1>КОШКИ-МЫШКИ</h1>
             <p class="subtitle">Чердак ждёт. Выбери, за кого играть</p>
         </div>
-        <div class="menu-buttons">
-            <button id="btn-cat">🐱 Играть за кошку</button>
-            <button id="btn-mouse">🐭 Играть за мышку</button>
+        <div class="menu-bottom">
+            <div id="cat-picker" class="cat-picker" aria-label="Выбор кошки"></div>
+            <div class="menu-buttons">
+                <button id="btn-cat">🐱 Играть за кошку</button>
+                <button id="btn-mouse">🐭 Играть за мышку</button>
+            </div>
         </div>
     </div>
 
