@@ -387,12 +387,40 @@
             border: 1px solid rgba(245, 233, 211, 0.45);
         }
     </style>
-    <script type="importmap">
-        {
-            "imports": {
-                "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
+    <script>
+        // Bootstrap three.js: сначала пробуем CDN, при недоступности — локальную
+        // копию из vendor/. Importmap должен появиться в DOM до первого module-скрипта,
+        // поэтому main.js подключается динамически уже после инъекции importmap.
+        (function () {
+            var CDN_URL = 'https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js';
+            var LOCAL_URL = './vendor/three/0.187.0/three.module.js';
+            var CHECK_TIMEOUT_MS = 3500;
+
+            function startGame(threeUrl) {
+                var importmap = document.createElement('script');
+                importmap.type = 'importmap';
+                importmap.textContent = JSON.stringify({ imports: { three: threeUrl } });
+                document.head.appendChild(importmap);
+
+                var main = document.createElement('script');
+                main.type = 'module';
+                main.src = 'js/main.js';
+                document.body.appendChild(main);
             }
-        }
+
+            function cdnAvailable() {
+                var controller = new AbortController();
+                var timer = setTimeout(function () { controller.abort(); }, CHECK_TIMEOUT_MS);
+                return fetch(CDN_URL, { method: 'HEAD', signal: controller.signal })
+                    .then(function (response) { return response.ok; })
+                    .catch(function () { return false; })
+                    .finally(function () { clearTimeout(timer); });
+            }
+
+            cdnAvailable().then(function (ok) {
+                startGame(ok ? CDN_URL : LOCAL_URL);
+            });
+        })();
     </script>
 </head>
 <body>
@@ -476,6 +504,5 @@
     <!-- Отсчёт старта: общий оверлей для режимов кошки и мышки -->
     <div id="countdown" class="hidden"></div>
 
-    <script type="module" src="js/main.js"></script>
 </body>
 </html>
