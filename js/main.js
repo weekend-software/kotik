@@ -252,3 +252,7 @@ function animate() {
 }
 
 animate();
+
+// Все модули (three.js + игровые) загружены и инициализация выполнена —
+// сообщаем экрану загрузки, что файлы готовы (см. js/loading.js).
+if (typeof window.signalGameReady === 'function') window.signalGameReady();
