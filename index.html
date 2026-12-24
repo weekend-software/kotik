@@ -171,6 +171,65 @@
         #btn-back:hover { background: rgba(245, 233, 211, 0.25); transform: translateY(-2px); }
         #btn-back:active { transform: translateY(0); }
 
+        /* ---- Экран загрузки: прогресс-бар с курсорами мышки и кошки ---- */
+        #screen-loading {
+            justify-content: center;
+            gap: 26px;
+            background: #0a0c12; /* непрозрачный фон поверх меню до готовности игры */
+            z-index: 20;
+            transition: opacity 0.8s ease; /* плавный переход к меню */
+        }
+
+        #screen-loading.fade-out {
+            opacity: 0;
+        }
+
+        #screen-loading .loading-title {
+            color: #f5e9d3;
+            font-size: clamp(22px, 3.5vw, 32px);
+            letter-spacing: 2px;
+            text-shadow: 0 3px 12px rgba(0, 0, 0, 0.85);
+        }
+
+        #loading-track {
+            position: relative;
+            width: 60%;
+            height: 10px;
+            background: rgba(245, 233, 211, 0.12);
+            border: 1px solid rgba(245, 233, 211, 0.25);
+            border-radius: 999px;
+        }
+
+        #loading-fill {
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 0%;
+            background: linear-gradient(90deg, #d97f32, #f0a35e);
+            border-radius: 999px;
+            transition: width 0.25s ease;
+        }
+
+        /* Курсоры-эмодзи едут по полосе: координата задаётся CSS-переменной --p (0..1) */
+        .loading-cursor {
+            position: absolute;
+            top: 50%;
+            left: calc(var(--p, 0) * 100%);
+            font-size: 26px;
+            line-height: 1;
+            transform: translate(-50%, -50%) rotate(45deg); /* кончик «курсора» — в точку на полосе */
+            pointer-events: none;
+            filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+        }
+
+        #loading-percent {
+            color: #cbb994;
+            font-size: 15px;
+            font-variant-numeric: tabular-nums;
+            text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+        }
+
         /* ---- HUD режима кошки ---- */
         #screen-game {
             justify-content: flex-start;
@@ -405,6 +464,14 @@
                 var main = document.createElement('script');
                 main.type = 'module';
                 main.src = 'js/main.js';
+                // Экран загрузки узнаёт отсюда, что three.js выбран и main.js
+                // пошёл качаться (см. js/loading.js).
+                main.addEventListener('load', function () {
+                    if (typeof window.onThreeReady === 'function') window.onThreeReady();
+                });
+                main.addEventListener('error', function () {
+                    if (typeof window.onThreeReady === 'function') window.onThreeReady();
+                });
                 document.body.appendChild(main);
             }
 
@@ -424,7 +491,19 @@
     </script>
 </head>
 <body>
-    <div id="screen-menu" class="screen">
+    <!-- Экран загрузки: виден сразу до выполнения js/main.js (three.js ~600 КБ
+         тянется с CDN), поверх остальной вёрстки. Управляет js/loading.js -->
+    <div id="screen-loading" class="screen">
+        <div class="loading-title">КОШКИ-МЫШКИ</div>
+        <div id="loading-track">
+            <div id="loading-fill"></div>
+            <div id="loading-cursor-mouse" class="loading-cursor">🐭</div>
+            <div id="loading-cursor-cat" class="loading-cursor">🐱</div>
+        </div>
+        <div id="loading-percent">0%</div>
+    </div>
+
+    <div id="screen-menu" class="screen hidden">
         <div>
             <h1>КОШКИ-МЫШКИ</h1>
             <p class="subtitle">Игра придумана Викой (КВК)</p>
@@ -504,5 +583,10 @@
     <!-- Отсчёт старта: общий оверлей для режимов кошки и мышки -->
     <div id="countdown" class="hidden"></div>
 
+    <!-- Классический (не module) скрипт: выполняется сразу при парсинге,
+         поэтому экран загрузки стартует мгновенно. js/main.js подключается
+         динамически из bootstrap-скрипта в <head> (после инъекции importmap),
+         поэтому статического <script type="module"> здесь больше нет. -->
+    <script src="js/loading.js"></script>
 </body>
 </html>
